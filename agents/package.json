@@ -16,6 +16,7 @@
     "trader": "tsx src/trader.ts",
     "liquidator": "tsx src/liquidator.ts",
     "hedger": "tsx src/hedger.ts",
+    "trade-agent": "tsx src/examples/trade-agent.ts",
     "stack": "tsx src/local-up.ts",
     "hedera:topic": "tsx src/hedera-topic.ts",
     "hedera:setup": "tsx src/hedera-setup.ts",
