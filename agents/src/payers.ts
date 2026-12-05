@@ -60,13 +60,17 @@ async function call(name: string, who: Payer, max: bigint) {
   if (!response.ok) throw new Error(`${name} ${response.status} ${(await response.text()).slice(0, 120)}`);
 }
 
+// on testnet every agent gets at least this many calls a day, so even the priciest one reaches the
+// ten outside payers a listing needs within the first day
+const minPerDay = hedera ? Number(process.env.MIN_CALLS_PER_DAY ?? 30) : 0;
+
 /** Calls for one tick, `share` of a day long; `days` since start drives each agent's trend. */
 function round(share: number, days: number) {
   const jobs: Promise<unknown>[] = [];
   const counts: string[] = [];
   for (const a of DEMO_AGENTS) {
     const drift = (a.rate[1] - a.rate[0]) / a.rate[0] / 14;
-    const rate = a.rate[1] * Number(process.env.DEMAND_SCALE ?? 1) * Math.max(0.2, 1 + drift * days) * Math.max(0.2, 1 + (rand() * 2 - 1) * a.noise);
+    const rate = Math.max(minPerDay, a.rate[1] * Number(process.env.DEMAND_SCALE ?? 1) * Math.max(0.2, 1 + drift * days) * Math.max(0.2, 1 + (rand() * 2 - 1) * a.noise));
     const n = poisson(rate * share, rand);
     if (n) counts.push(`${labelOf(a.name)} ${n}`);
     for (let k = 0; k < n; k++) {

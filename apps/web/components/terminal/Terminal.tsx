@@ -5,8 +5,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RevenueChart } from '../RevenueChart';
 import { TradePanel } from '../TradePanel';
 import { ago, pct, short, usd, usdCompact } from '@/lib/fmt';
-import type { DetailPayload, MarketDTO, MarketsPayload, PaymentsDTO, RevenueDTO } from '@/lib/types';
-import { ApiPanel, Copy, EnsPanel, MakersPanel, PaymentsPanel, RevenuePanel, TradesPanel } from './Panels';
+import type { DetailPayload, MakerDTO, MarketDTO, MarketsPayload, PaymentsDTO, RevenueDTO } from '@/lib/types';
+import { ApiPanel, Copy, EnsPanel, MakersPanel, PaymentsPanel, ProfilePanel, RevenuePanel, TradesPanel, type AgentProfile } from './Panels';
+import { RevenueBars } from './RevenueBars';
 import { TermBar } from './TermBar';
 import s from './term.module.css';
 
@@ -60,33 +61,53 @@ const byIndex = (a: MarketDTO, b: MarketDTO) => Number(BigInt(b.index) - BigInt(
 const label = (name: string) => name.split('.')[0];
 const parent = (name: string) => name.slice(name.indexOf('.'));
 
-export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; initialDetail: DetailPayload | null }) {
+export function Terminal({ initial, initialDetail, initialName }: { initial: MarketsPayload; initialDetail: DetailPayload | null; initialName?: string }) {
   const list = usePoll<MarketsPayload>('/api/markets', 4000, { url: '/api/markets', data: initial });
   const data = list.data ?? initial;
   const markets = useMemo(() => [...data.markets].sort(byIndex), [data.markets]);
   const demo = data.demo;
 
-  const [selected, setSelected] = useState(initialDetail?.market.name ?? markets[0]?.name ?? '');
+  const [selected, setSelected] = useState(initialDetail?.market.name ?? initialName ?? markets[0]?.name ?? '');
   const [tab, setTab] = useState<Tab>('revenue');
   const [interval, setIntervalKind] = useState<'day' | 'hour'>('day');
   const [query, setQuery] = useState('');
   const [origin, setOrigin] = useState('');
   const filterRef = useRef<HTMLInputElement>(null);
 
-  const detailUrl = selected ? `/api/markets/${encodeURIComponent(selected)}` : null;
+  const listed = useMemo(() => new Set(markets.map((x) => x.name)), [markets]);
+  // a named agent without a market shows its income and listing checks instead
+  const isMarket = !!selected && (listed.has(selected) || initialDetail?.market.name === selected);
+  const agentView = !demo && !!selected && !isMarket;
+
+  const detailUrl = isMarket ? `/api/markets/${encodeURIComponent(selected)}` : null;
   const detail = usePoll<DetailPayload>(detailUrl, 5000, initialDetail ? { url: `/api/markets/${encodeURIComponent(initialDetail.market.name)}`, data: initialDetail } : null);
   const revUrl = !demo && selected ? `/api/v1/agents/${selected}/revenue?interval=${interval}&days=${interval === 'hour' ? 3 : 14}` : null;
   const rev = usePoll<RevenueDTO>(revUrl, 20_000);
   const pay = usePoll<PaymentsDTO>(!demo && selected && tab === 'payments' ? `/api/v1/agents/${selected}/payments?days=7&limit=80` : null, 8000);
   const agents = usePoll<{ agents: AgentRow[] }>(demo ? null : '/api/v1/agents', 30_000);
+  const makerList = usePoll<{ makers: MakerDTO[] }>(demo ? null : '/api/v1/makers', 60_000);
+  const profile = usePoll<AgentProfile>(agentView ? `/api/v1/agents/${selected}` : null, 30_000);
+  const hourly = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=hour&days=2` : null, 20_000);
 
-  const m = markets.find((x) => x.name === selected) ?? detail.data?.market ?? null;
-  const d = detail.data;
-  const shown = markets.filter((x) => x.name.includes(query.trim().toLowerCase()));
-  const listed = new Set(markets.map((x) => x.name));
-  const unlisted = (agents.data?.agents ?? []).filter((a) => !listed.has(a.name));
+  const m = isMarket ? (markets.find((x) => x.name === selected) ?? detail.data?.market ?? null) : null;
+  const d = isMarket ? detail.data : null;
+  const q = query.trim().toLowerCase();
+  const shown = markets.filter((x) => x.name.includes(q));
+  const makerNames = new Set((makerList.data?.makers ?? []).map((x) => x.name));
+  const unlisted = (agents.data?.agents ?? []).filter((a) => !listed.has(a.name) && a.name.includes(q));
+  // named agents that sell a service; makers sell quotes and never get a market of their own
+  const candidates = unlisted.filter((a) => !makerNames.has(a.name));
+  const nav = [...shown.map((x) => x.name), ...candidates.map((a) => a.name)];
+  const checks = profile.data?.listing?.checks ?? [];
 
   useEffect(() => setOrigin(window.location.origin), []);
+
+  // with nothing listed yet, open on the first named agent
+  // (after the maker list loads, so a maker's name is never picked)
+  const firstName = markets[0]?.name ?? (makerList.data ? candidates[0]?.name : undefined);
+  useEffect(() => {
+    if (!selected && !demo && firstName) setSelected(firstName);
+  }, [selected, demo, firstName]);
 
   const select = useCallback((name: string) => {
     setSelected(name);
@@ -103,13 +124,15 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
+  const navKey = nav.join(',');
   const move = useCallback(
     (dir: number) => {
-      if (!shown.length) return;
-      const i = shown.findIndex((x) => x.name === selected);
-      select(shown[(i + dir + shown.length) % shown.length].name);
+      const list = navKey ? navKey.split(',') : [];
+      if (!list.length) return;
+      const i = list.indexOf(selected);
+      select(list[(i + dir + list.length) % list.length]);
     },
-    [shown, selected, select],
+    [navKey, selected, select],
   );
 
   useEffect(() => {
@@ -117,7 +140,7 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
       const t = e.target as HTMLElement;
       if (t.closest('input, textarea, select, [contenteditable]')) {
         if (e.key === 'Escape') t.blur();
-        if (e.key === 'Enter' && t === filterRef.current && shown[0]) select(shown[0].name);
+        if (e.key === 'Enter' && t === filterRef.current && navKey) select(navKey.split(',')[0]);
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -134,7 +157,7 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [move, select, shown]);
+  }, [move, select, navKey]);
 
   // the chart fills its pane
   const chartBox = useRef<HTMLDivElement>(null);
@@ -151,7 +174,7 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
     ? '/api/v1/markets'
     : {
         revenue: `/api/v1/agents/${selected}/revenue?interval=${interval}`,
-        trades: `/api/v1/markets/${selected}/history`,
+        trades: isMarket ? `/api/v1/markets/${selected}/history` : '/api/v1/markets',
         payments: `/api/v1/agents/${selected}/payments`,
         makers: '/api/v1/makers',
         ens: `/api/v1/agents/${selected}`,
@@ -220,6 +243,38 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
               <dd>{ago(m.updatedAt, data.now)}</dd>
             </dl>
           </>
+        ) : agentView ? (
+          <>
+            <div className={s.tickName}>
+              <b>
+                {label(selected)}
+                <small>{parent(selected)}</small>
+              </b>
+              <span>
+                <em className={s.tag}>not listed</em>
+                {profile.data?.owner && <span>owner {short(profile.data.owner)}</span>}
+              </span>
+            </div>
+            <dl className={s.tick}>
+              <dt>Gross income, 7d</dt>
+              <dd>{rev.data ? usd(rev.data.totals.trailing7d, 2) : '…'}</dd>
+            </dl>
+            <dl className={s.tick}>
+              <dt>Payments, {interval === 'hour' ? 3 : 14}d</dt>
+              <dd>{rev.data ? rev.data.totals.payments.toLocaleString('en-US') : '…'}</dd>
+            </dl>
+            <dl className={s.tick}>
+              <dt>Unique payers</dt>
+              <dd>{rev.data ? rev.data.totals.payers : '…'}</dd>
+            </dl>
+            <dl className={s.tick}>
+              <dt>Listing checks</dt>
+              <dd>
+                {checks.length ? `${checks.filter((c) => c.ok).length} of ${checks.length}` : '…'}
+                <small className={s.dim}>{profile.data?.listing?.eligible ? 'ready to list' : 'open to anyone once all pass'}</small>
+              </dd>
+            </dl>
+          </>
         ) : (
           <div className={s.tickName}>
             <b>No markets yet</b>
@@ -263,7 +318,7 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
                 <span className={`${s.r} ${x.premium >= 0 ? s.up : s.down}`}>{pct(x.premium, 1)}</span>
               </button>
             ))}
-            {!shown.length && <p className={s.empty}>No market matches.</p>}
+            {!shown.length && <p className={s.empty}>{q || markets.length ? 'No market matches.' : 'Nothing listed yet. Named agents below show live income until they qualify.'}</p>}
 
             {!demo && (
               <div className={s.names}>
@@ -271,12 +326,19 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
                   <span>Named, not listed {unlisted.length > 0 && <b>{unlisted.length}</b>}</span>
                   <Link href="/agents">Get a name</Link>
                 </div>
-                {unlisted.slice(0, 30).map((a) => (
-                  <div className={s.nameRow} key={a.name}>
-                    <span>{label(a.name)}</span>
-                    <span>{a.relayed ? 'gasless' : short(a.owner)}</span>
-                  </div>
-                ))}
+                {unlisted.slice(0, 30).map((a) =>
+                  makerNames.has(a.name) ? (
+                    <div className={s.nameRow} key={a.name}>
+                      <span>{label(a.name)}</span>
+                      <span>maker</span>
+                    </div>
+                  ) : (
+                    <button key={a.name} className={s.nameRow} role="option" aria-selected={a.name === selected} onClick={() => select(a.name)}>
+                      <span>{label(a.name)}</span>
+                      <span>{a.relayed ? 'gasless' : short(a.owner)}</span>
+                    </button>
+                  ),
+                )}
                 {agents.data && !unlisted.length && <p className={s.empty}>Every named agent has a market.</p>}
               </div>
             )}
@@ -285,10 +347,16 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
 
         <section className={s.chartPane} aria-label="Index and mark">
           <div className={s.paneHead}>
-            <span>
-              Index vs mark <b>{days}d</b>
-            </span>
-            <span className={s.legend}>
+            {agentView ? (
+              <span>
+                Income per hour <b>48h</b>
+              </span>
+            ) : (
+              <span>
+                Index vs mark <b>{days}d</b>
+              </span>
+            )}
+            <span className={s.legend} style={agentView ? { display: 'none' } : undefined}>
               <span>
                 <i />
                 index
@@ -308,10 +376,18 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
             </span>
           </div>
           <div ref={chartBox} className={s.chartBox}>
-            {d ? (
+            {agentView ? (
+              hourly.data ? (
+                <div className={s.chartBars}>
+                  <RevenueBars rev={hourly.data} />
+                </div>
+              ) : (
+                <p className={s.note}>{hourly.error ?? 'Reading payments…'}</p>
+              )
+            ) : d ? (
               chartH > 0 && <RevenueChart index={d.index} mark={d.mark} trades={d.trades} height={chartH} />
             ) : (
-              <p className={s.note}>{detail.error ?? 'Loading…'}</p>
+              <p className={s.note}>{detail.error ?? (selected || demo ? 'Loading…' : 'Nothing listed yet.')}</p>
             )}
           </div>
         </section>
@@ -332,16 +408,42 @@ export function Terminal({ initial, initialDetail }: { initial: MarketsPayload; 
             {tab === 'makers' && d && <MakersPanel makers={d.makers} />}
             {tab === 'ens' && d && <EnsPanel d={d} />}
             {tab === 'api' && selected && <ApiPanel name={selected} origin={origin} />}
-            {!d && tab !== 'revenue' && tab !== 'payments' && tab !== 'api' && <p className={s.note}>Loading…</p>}
+            {agentView && tab === 'trades' && <p className={s.note}>{label(selected)} has no market yet, so nothing has traded. Trades show here once it lists.</p>}
+            {agentView && tab === 'makers' && (makerList.data ? <MakersPanel makers={makerList.data.makers} /> : <p className={s.note}>Loading…</p>)}
+            {agentView && tab === 'ens' && (profile.data ? <ProfilePanel p={profile.data} /> : <p className={s.note}>{profile.error ?? 'Reading ENS…'}</p>)}
+            {isMarket && !d && tab !== 'revenue' && tab !== 'payments' && tab !== 'api' && <p className={s.note}>Loading…</p>}
           </div>
         </section>
 
         <aside className={s.ticket} aria-label="Trade">
           <div className={`${s.paneHead} ${s.ticketHead}`}>
-            <span>Ticket</span>
-            {m && <b>{label(m.name)}</b>}
+            <span>{agentView ? 'Listing' : 'Ticket'}</span>
+            {(m || agentView) && <b>{label(m?.name ?? selected)}</b>}
           </div>
           {m && <TradePanel key={m.name} market={m} demo={demo} bare />}
+          {agentView && (
+            <>
+              <ul className={s.checks} aria-label="Listing checks">
+                {checks.map((c) => (
+                  <li key={c.label} className={c.ok ? s.pass : undefined}>
+                    <i aria-hidden="true" />
+                    <span>
+                      {c.label}
+                      <small>{/^0x[0-9a-f]{40}$/i.test(c.detail) ? short(c.detail) : c.detail}</small>
+                    </span>
+                    <b>{c.ok ? 'pass' : 'wait'}</b>
+                  </li>
+                ))}
+                {!checks.length && <li>{profile.error ?? 'Reading listing checks…'}</li>}
+              </ul>
+              <p className={s.ticketNote}>
+                Trading opens once {label(selected)} is listed. When every check passes, anyone can list it with one transaction. Indexers report every half hour.
+              </p>
+              <Link className="btn" href={`/list?name=${encodeURIComponent(selected)}`}>
+                {profile.data?.listing?.eligible ? 'List this agent' : 'Open the listing page'}
+              </Link>
+            </>
+          )}
         </aside>
       </div>
 

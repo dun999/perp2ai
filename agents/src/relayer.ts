@@ -82,6 +82,8 @@ async function relay() {
     for (const [k, l] of buckets) if (l[0].report.market === market && l[0].report.epoch <= epoch) buckets.delete(k);
     if (epoch <= current.epoch) continue;
     const mkt = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarket', args: [market] });
+    // a zero index says nothing about an unlisted agent, so it is not worth the gas
+    if (!(await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarket', args: [market] })).listed && list[0].report.revenue === 0n) continue;
     const since = current.epoch > 0n ? epoch - (lastRelayed.get(market) ?? current.epoch) : BigInt(1e9);
     if (mkt.listed && since < BigInt(relayEvery)) continue;
     if (!mkt.listed && since < BigInt(unlistedEvery)) {

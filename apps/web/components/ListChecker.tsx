@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Abi } from 'viem';
 import { perpMarketAbi } from '@perp2ai/core';
 import { errText, useWallet } from './Wallet';
@@ -24,13 +24,13 @@ export function ListChecker() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const check = async (e?: React.FormEvent) => {
+  const check = async (e?: React.FormEvent, which = name) => {
     e?.preventDefault();
     setMsg(null);
     setRes(null);
     setBusy(true);
     try {
-      const r = await fetch(`/api/eligibility?name=${encodeURIComponent(name.trim())}`, { cache: 'no-store' });
+      const r = await fetch(`/api/eligibility?name=${encodeURIComponent(which.trim())}`, { cache: 'no-store' });
       const body = await r.json();
       if (!r.ok) throw new Error(body.error);
       setRes(body);
@@ -56,6 +56,15 @@ export function ListChecker() {
       setBusy(false);
     }
   };
+
+  // /list?name=research.perp2ai.eth, linked from the markets terminal: check it straight away
+  useEffect(() => {
+    const n = new URLSearchParams(window.location.search).get('name');
+    if (!n) return;
+    setName(n);
+    check(undefined, n);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const isOwner = !!res && !!w.address && res.attestedOwner.toLowerCase() === w.address.toLowerCase();
 

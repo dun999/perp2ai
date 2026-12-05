@@ -119,7 +119,8 @@ export async function getDetail(name: string): Promise<DetailPayload | null> {
     const id = nodeOf(name);
     const p = pub();
     const raw = await p.readContract({ address: d.perp, abi: perpMarketAbi, functionName: 'getMarket', args: [id] });
-    if (!raw.listed) return demoDetail(name, CHAIN_ID);
+    // live: a name without a market has no detail (sample data is for runs with no deployment)
+    if (!raw.listed) return null;
     const from = BigInt(d.startBlock);
     const ns = names();
     const [idx, trades, block, makers, records] = await Promise.all([
@@ -148,8 +149,9 @@ export async function getDetail(name: string): Promise<DetailPayload | null> {
       makers,
       records,
     };
-  } catch {
-    return demoDetail(name, CHAIN_ID);
+  } catch (err) {
+    console.error(`market ${name}: ${err instanceof Error ? err.message : err}`);
+    throw new Error('cannot read the market from the chain right now');
   }
 }
 

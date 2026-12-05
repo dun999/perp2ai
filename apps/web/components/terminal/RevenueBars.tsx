@@ -65,7 +65,7 @@ export function RevenueBars({ rev }: { rev: RevenueDTO }) {
             <g key={v}>
               <line x1={0} x2={size.w - g.right} y1={g.Y(v)} y2={g.Y(v)} />
               <text x={size.w - g.right + 6} y={g.Y(v) + 3}>
-                {usdCompact(v)}
+                {v < 10 ? `$${v.toFixed(2)}` : usdCompact(v)}
               </text>
             </g>
           ))}

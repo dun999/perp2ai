@@ -9,6 +9,6 @@ export default async function MarketsPage() {
   const data = await getMarkets();
   // open on the largest market by revenue
   const top = [...data.markets].sort((a, b) => Number(BigInt(b.index) - BigInt(a.index)))[0];
-  const detail = top ? await getDetail(top.name) : null;
+  const detail = top ? await getDetail(top.name).catch(() => null) : null;
   return <Terminal initial={data} initialDetail={detail} />;
 }

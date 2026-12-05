@@ -40,7 +40,9 @@ async function targets(): Promise<{ name: string; always: boolean }[]> {
   const listed = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarkets' });
   const always = new Set([...listed.map((m) => m.name), ...extra, ...(c.mode === 'local' ? DEMO_AGENTS.map((a) => a.name) : [])]);
   const registered = c.agentNames ? (await c.agentNames.index.all().catch(() => [])).map((r) => agentName(r.label, c.agentNames!.parent)) : [];
-  return [...always].map((name) => ({ name, always: true })).concat(registered.filter((n) => !always.has(n)).map((name) => ({ name, always: false })));
+  // market makers sell quotes, not a service: their names are not agents to index
+  const makers = new Set((await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'makers' }))[1]);
+  return [...always].map((name) => ({ name, always: true })).concat(registered.filter((n) => !always.has(n) && !makers.has(n)).map((name) => ({ name, always: false })));
 }
 
 const profiles = new Map<string, PayerProfile>();

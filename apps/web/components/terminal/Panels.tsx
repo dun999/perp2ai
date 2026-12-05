@@ -235,6 +235,35 @@ export function EnsPanel({ d }: { d: DetailPayload }) {
   );
 }
 
+export interface AgentProfile {
+  name: string;
+  node: string;
+  owner: string | null;
+  paymentAddress: string | null;
+  records: Record<string, string>;
+  listing: { eligible: boolean; checks: { label: string; ok: boolean; detail: string }[] } | null;
+}
+
+/** ENS records of a named agent that has no market yet. */
+export function ProfilePanel({ p }: { p: AgentProfile }) {
+  const rows: [string, string | null][] = [['name', p.name], ['node', p.node], ['owner', p.owner], ['addr, paid here', p.paymentAddress], ...Object.entries(p.records)];
+  return (
+    <>
+      <dl className={s.kvList}>
+        {rows.map(([k, v]) => (
+          <div key={k}>
+            <dt>{k}</dt>
+            <dd className={v ? undefined : s.dim}>{v ?? 'not set'}</dd>
+          </div>
+        ))}
+      </dl>
+      <Msg>
+        Every payment to the addr record counts toward this agent&apos;s revenue index. <Link href="/agents">Get a name for your agent</Link>.
+      </Msg>
+    </>
+  );
+}
+
 export function ApiPanel({ name, origin }: { name: string; origin: string }) {
   const cmds: [string, string][] = [
     ['Income history, daily buckets', `/api/v1/agents/${name}/revenue?interval=day&days=14`],
