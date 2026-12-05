@@ -183,6 +183,7 @@ contract PerpMarketTest is Test {
         perp.accrueFunding(id);
 
         int256 expected = int256(WAD / 2) * (int256(mark) - int256(R)) / 24 / int256(WAD);
+        assertEq(perp.pendingFunding(id, taker), -expected);
         assertApproxEqAbs(tBefore - perp.getAccount(id, taker).collateral, expected, 1);
         assertApproxEqAbs(perp.getAccount(id, maker).collateral - mBefore, expected, 1);
     }
@@ -210,6 +211,86 @@ contract PerpMarketTest is Test {
         assertEq(perp.maxLeverageBps(id), 50_000);
     }
 
+    function test_setAndClearTriggers() public {
+        _trade(int256(WAD / 4), R);
+        vm.startPrank(taker);
+        vm.expectEmit(true, true, false, true, address(perp));
+        emit PerpMarket.TriggerSet(id, taker, R * 2, R / 2);
+        perp.setTrigger(id, R * 2, R / 2);
+        assertEq(perp.getTrigger(id, taker).takeProfit, R * 2);
+        assertEq(perp.getTrigger(id, taker).stopLoss, R / 2);
+        perp.setTrigger(id, 0, 0);
+        vm.stopPrank();
+        assertEq(perp.getTrigger(id, taker).takeProfit, 0);
+        assertEq(perp.getTrigger(id, taker).stopLoss, 0);
+    }
+
+    function _fire(int256 size, bool tp) internal {
+        _trade(size, R);
+        vm.prank(taker);
+        uint256 threshold = (size > 0) == tp ? R - 1 : R + 1;
+        perp.setTrigger(id, tp ? threshold : 0, tp ? 0 : threshold);
+        // The pre-trade mark hits the threshold even though the fill price differs.
+        PerpMarket.Quote memory q = _quote(-size, R + 100);
+        bytes memory sig = _signQuote(q);
+        vm.expectEmit(true, true, true, true, address(perp));
+        emit PerpMarket.TriggerExecuted(id, taker, keeper, tp, q.price);
+        vm.prank(keeper);
+        perp.executeTrigger(q, sig);
+        assertEq(perp.getAccount(id, taker).size, 0);
+        assertEq(perp.getTrigger(id, taker).takeProfit, 0);
+        assertEq(perp.getTrigger(id, taker).stopLoss, 0);
+    }
+
+    function test_longTakeProfit() public { _fire(int256(WAD / 4), true); }
+    function test_longStopLoss() public { _fire(int256(WAD / 4), false); }
+    function test_shortTakeProfit() public { _fire(-int256(WAD / 4), true); }
+    function test_shortStopLoss() public { _fire(-int256(WAD / 4), false); }
+
+    function test_triggerRequiresHitOnMarkAndFullPosition() public {
+        _trade(int256(WAD / 4), R);
+        PerpMarket.Quote memory q = _quote(-int256(WAD / 4), R + 100);
+        bytes memory sig = _signQuote(q);
+        vm.expectRevert(PerpMarket.TriggerNotHit.selector);
+        perp.executeTrigger(q, sig);
+        vm.prank(taker);
+        perp.setTrigger(id, q.price, R - 100);
+        vm.expectRevert(PerpMarket.TriggerNotHit.selector);
+        perp.executeTrigger(q, sig);
+        q.size /= 2;
+        sig = _signQuote(q);
+        vm.expectRevert(PerpMarket.FullCloseRequired.selector);
+        perp.executeTrigger(q, sig);
+        assertFalse(perp.nonceUsed(maker, q.nonce));
+    }
+
+    function test_triggerRejectsExpiredAndForgedQuotes() public {
+        _trade(int256(WAD / 4), R);
+        vm.prank(taker);
+        perp.setTrigger(id, R, 0);
+        PerpMarket.Quote memory q = _quote(-int256(WAD / 4), R);
+        bytes memory sig = _signQuote(q);
+        q.nonce++;
+        vm.expectRevert(PerpMarket.BadSignature.selector);
+        perp.executeTrigger(q, sig);
+        sig = _signQuote(q);
+        vm.warp(q.expiry + 1);
+        vm.expectRevert(PerpMarket.QuoteExpired.selector);
+        perp.executeTrigger(q, sig);
+        assertEq(perp.getTrigger(id, taker).takeProfit, R);
+    }
+
+    function test_manualCloseClearsBothTriggers() public {
+        _trade(int256(WAD / 4), R);
+        vm.prank(taker);
+        perp.setTrigger(id, R, 0);
+        vm.prank(maker);
+        perp.setTrigger(id, 0, R);
+        _trade(-int256(WAD / 4), R);
+        assertEq(perp.getTrigger(id, taker).takeProfit, 0);
+        assertEq(perp.getTrigger(id, maker).stopLoss, 0);
+    }
+
     // ------------------------------------------------------------------ liquidation
 
     function test_liquidatorTakesFeeAndInsuranceTakesPosition() public {
@@ -217,6 +298,8 @@ contract PerpMarketTest is Test {
         _report(R * 2 / 5, 42, 30, 2_000, agentOwner); // revenue collapses
         assertTrue(perp.getAccount(id, alice).liquidatable);
 
+        vm.prank(alice);
+        perp.setTrigger(id, R * 2, R / 2);
         uint256 before = usdc.balanceOf(keeper);
         vm.prank(keeper);
         perp.liquidate(id, alice);
@@ -224,6 +307,7 @@ contract PerpMarketTest is Test {
         (int256 aSize,) = _pos(alice);
         (int256 insSize,) = _pos(address(perp));
         assertEq(aSize, 0);
+        assertEq(perp.getTrigger(id, alice).stopLoss, 0);
         assertEq(insSize, int256(WAD / 2));
         assertGt(usdc.balanceOf(keeper), before);
     }
