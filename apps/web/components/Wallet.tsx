@@ -37,6 +37,8 @@ interface WalletState {
   connectBrowser(): Promise<void>;
   disconnect(): void;
   write(args: { address: Address; abi: Abi; functionName: string; args: readonly unknown[] }): Promise<Hash>;
+  /** Sends a transaction the API built ({ to, data }) and waits for it. */
+  send(tx: { to: Address; data: Hex }): Promise<Hash>;
   /** EIP-712 signature. A browser wallet is switched to the domain's chain first, then back. */
   signTypedData(td: TypedDataDefinition & { domain: { chainId: number } }): Promise<Hex>;
 }
@@ -92,6 +94,17 @@ export function WalletProvider({ cfg, children }: { cfg: PublicConfig; children:
     [wallet, pub, chain],
   );
 
+  const send = useCallback<WalletState['send']>(
+    async (tx) => {
+      if (!wallet || !wallet.account) throw new Error('Connect a wallet first');
+      const hash = await wallet.sendTransaction({ account: wallet.account, chain, to: tx.to, data: tx.data } as Parameters<WalletClient['sendTransaction']>[0]);
+      const r = await pub.waitForTransactionReceipt({ hash });
+      if (r.status !== 'success') throw new Error('Transaction reverted');
+      return hash;
+    },
+    [wallet, pub, chain],
+  );
+
   const signTypedData = useCallback<WalletState['signTypedData']>(
     async (td) => {
       if (!wallet || !wallet.account) throw new Error('Connect a wallet first');
@@ -109,8 +122,8 @@ export function WalletProvider({ cfg, children }: { cfg: PublicConfig; children:
   );
 
   const value = useMemo(
-    () => ({ cfg, chain, pub, address, kind, connectLocal, connectBrowser, disconnect, write, signTypedData }),
-    [cfg, chain, pub, address, kind, connectLocal, connectBrowser, disconnect, write, signTypedData],
+    () => ({ cfg, chain, pub, address, kind, connectLocal, connectBrowser, disconnect, write, send, signTypedData }),
+    [cfg, chain, pub, address, kind, connectLocal, connectBrowser, disconnect, write, send, signTypedData],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

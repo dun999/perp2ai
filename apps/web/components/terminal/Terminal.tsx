@@ -5,11 +5,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Nav } from '../Nav';
 import { RevenueChart } from '../RevenueChart';
 import { TradePanel } from '../TradePanel';
+import { useWallet } from '../Wallet';
 import { pct, usd, usdCompact } from '@/lib/fmt';
 import type { DetailPayload, MakerDTO, MarketDTO, MarketsPayload, PaymentsDTO, RevenueDTO } from '@/lib/types';
 import { AgentPicker, type PickerRow } from './AgentPicker';
-import { AgentPanel, PaymentsPanel, TradesPanel, type AgentProfile } from './Panels';
+import { AgentPanel, FundingPanel, PaymentsPanel, PositionsPanel, TradesPanel, type AgentProfile } from './Panels';
 import { RevenueBars } from './RevenueBars';
+import { useAccount, type Funding } from './trading';
 import s from './term.module.css';
 
 interface AgentRow {
@@ -63,7 +65,18 @@ function Stat({ name, tip, tone, children }: { name: string; tip?: string; tone?
   );
 }
 
-type Tab = 'trades' | 'payments' | 'agent';
+/** Time until the next hourly funding payment. Ticks on its own so the page doesn't re-render every second. */
+function Countdown() {
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  useEffect(() => {
+    const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+  const left = 3600 - (now % 3600);
+  return <>{`${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`}</>;
+}
+
+type Tab = 'positions' | 'trades' | 'funding' | 'payments' | 'agent';
 
 export function Terminal({ initial, initialDetail, initialName }: { initial: MarketsPayload; initialDetail: DetailPayload | null; initialName?: string }) {
   const list = usePoll<MarketsPayload>('/api/markets', 4000, { url: '/api/markets', data: initial });
@@ -90,7 +103,11 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   const week = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=day&days=7` : null, 20_000);
   const chartRev = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=${interval}&days=${interval === 'hour' ? 2 : 14}` : null, 20_000);
   const profile = usePoll<AgentProfile>(!demo && selected ? `/api/v1/agents/${selected}` : null, 30_000);
-  const shownTab: Tab = !isMarket && tab === 'trades' ? 'payments' : tab;
+  const shownTab: Tab = !isMarket && (tab === 'trades' || tab === 'funding') ? 'payments' : tab;
+  const w = useWallet();
+  const { acct, reload } = useAccount(demo ? null : w.address);
+  const openCount = acct?.markets.filter((p) => p.side !== 'flat').length ?? 0;
+  const funding = usePoll<Funding>(isMarket && !demo && shownTab === 'funding' ? `/api/v1/markets/${selected}/funding` : null, 30_000);
   const pay = usePoll<PaymentsDTO>(!demo && selected && shownTab === 'payments' ? `/api/v1/agents/${selected}/payments?days=7&limit=80` : null, 10_000);
 
   const m = isMarket ? (markets.find((x) => x.name === selected) ?? detail.data?.market ?? null) : null;
@@ -143,16 +160,10 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   }, []);
 
   const prog = profile.data?.listing?.progress;
+  const positionsTab: [Tab, string] = ['positions', openCount ? `Positions (${openCount})` : 'Positions'];
   const tabs: [Tab, string][] = isMarket
-    ? [
-        ['trades', 'Trades'],
-        ['payments', 'Payments'],
-        ['agent', 'Agent'],
-      ]
-    : [
-        ['payments', 'Payments'],
-        ['agent', 'Agent'],
-      ];
+    ? [positionsTab, ['trades', 'Trades'], ['funding', 'Funding'], ['payments', 'Payments'], ['agent', 'Agent']]
+    : [['payments', 'Payments'], ['agent', 'Agent'], positionsTab];
 
   return (
     <div className={s.term}>
@@ -172,6 +183,9 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
             </Stat>
             <Stat name="Funding, 1 hour" tip="Paid every hour between longs and shorts to pull the price toward revenue. Positive: longs pay shorts." tone={m.fundingRate >= 0 ? 'up' : 'down'}>
               {pct(m.fundingRate, 3)}
+            </Stat>
+            <Stat name="Next funding">
+              <Countdown />
             </Stat>
             <Stat name="Open interest" tip="Value of all open positions. Each side is capped at one week of the agent's revenue.">
               {usdCompact(m.oiNotional)}
@@ -250,6 +264,8 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
             ))}
           </div>
           <div className={s.tabBody} role="tabpanel">
+            {shownTab === 'positions' && <PositionsPanel acct={acct} connected={!!w.address} onPick={select} reload={reload} />}
+            {shownTab === 'funding' && <FundingPanel f={funding.data} error={funding.error} />}
             {shownTab === 'trades' && (d ? <TradesPanel trades={d.trades} now={d.now} makers={d.makers} chainId={data.chainId} /> : <p className={s.note}>Loading…</p>)}
             {shownTab === 'payments' && <PaymentsPanel p={pay.data} error={pay.error} demo={demo} now={data.now} chainId={data.chainId} />}
             {shownTab === 'agent' && <AgentPanel d={d} p={profile.data} />}
@@ -257,7 +273,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
         </section>
 
         <aside className={s.ticket} aria-label="Trade">
-          {m && <TradePanel key={m.name} market={m} demo={demo} bare />}
+          {m && <TradePanel key={m.name} market={m} demo={demo} acct={acct} reload={reload} />}
           {agentView && (
             <div className={s.opens}>
               <h2>Trading opens soon</h2>

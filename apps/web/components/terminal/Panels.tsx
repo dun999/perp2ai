@@ -1,8 +1,13 @@
 'use client';
 
-import { ago, short, units, usd } from '@/lib/fmt';
+import { useState } from 'react';
+import { ago, pct, short, units, usd } from '@/lib/fmt';
 import type { DetailPayload, MakerDTO, PaymentsDTO, TradeDTO } from '@/lib/types';
+import { errText, useWallet } from '../Wallet';
+import { post, toBase, type Account, type Funding, type Position, type Tx } from './trading';
 import s from './term.module.css';
+
+const label = (name: string) => name.split('.')[0];
 
 const Msg = ({ children }: { children: React.ReactNode }) => <p className={s.note}>{children}</p>;
 
@@ -145,5 +150,206 @@ export function AgentPanel({ d, p }: { d?: DetailPayload | null; p?: AgentProfil
           </div>
         ))}
     </dl>
+  );
+}
+
+/** Your open positions in every market, with close and take profit / stop loss. */
+export function PositionsPanel({ acct, connected, onPick, reload }: { acct: Account | null; connected: boolean; onPick: (name: string) => void; reload: () => void }) {
+  const w = useWallet();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [edit, setEdit] = useState<Position | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  if (!connected) return <Msg>Connect a wallet to see your positions.</Msg>;
+  if (!acct) return <Msg>Loading…</Msg>;
+  const open = acct.markets.filter((p) => p.side !== 'flat');
+  const idle = acct.markets.filter((p) => p.side === 'flat' && BigInt(p.margin) > 0n);
+  if (!open.length && !idle.length) return <Msg>No open positions.</Msg>;
+
+  const close = async (p: Position) => {
+    setBusy(p.market);
+    setMsg(null);
+    try {
+      const r = await post<{ quote: { price: string }; transaction: Tx }>('/orders/close', { market: p.market, taker: w.address });
+      await w.send(r.transaction);
+      setMsg({ ok: true, text: `Closed ${label(p.market)} at ${usd(r.quote.price, 2)}.` });
+      reload();
+    } catch (e) {
+      setMsg({ ok: false, text: errText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <>
+      <table className={s.tbl}>
+        <thead>
+          <tr>
+            <th>Market</th>
+            <th>Side</th>
+            <th className={s.r}>Value</th>
+            <th className={s.r}>Entry</th>
+            <th className={s.r}>Mark</th>
+            <th className={s.r}>Profit / loss</th>
+            <th className={s.r}>
+              <span className={s.tip} data-tip="If the mark price reaches this, the position is closed by a keeper and margin is lost. An estimate.">
+                Liquidation
+              </span>
+            </th>
+            <th className={s.r}>Margin</th>
+            <th className={s.r}>
+              <span className={s.tip} data-tip="Funding paid (negative) or received since your last trade in this market.">
+                Funding
+              </span>
+            </th>
+            <th>Take profit / stop loss</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {open.map((p) => {
+            const pnl = BigInt(p.unrealizedPnl);
+            const fund = BigInt(p.fundingAccrued);
+            const t = p.trigger;
+            return (
+              <tr key={p.market}>
+                <td>
+                  <button className={s.link} onClick={() => onPick(p.market)}>
+                    {label(p.market)}
+                  </button>
+                </td>
+                <td className={p.side === 'long' ? s.up : s.down}>{p.side === 'long' ? 'Long' : 'Short'}</td>
+                <td className={`${s.r} ${s.mono}`}>{usd(p.notional, 2)}</td>
+                <td className={`${s.r} ${s.mono}`}>{usd(p.entry, 2)}</td>
+                <td className={`${s.r} ${s.mono}`}>{usd(p.mark, 2)}</td>
+                <td className={`${s.r} ${s.mono} ${pnl >= 0n ? s.up : s.down}`}>
+                  {pnl >= 0n ? '+' : ''}
+                  {usd(p.unrealizedPnl, 2)}
+                </td>
+                <td className={`${s.r} ${s.mono}`}>{p.estimatedLiquidationPrice ? usd(p.estimatedLiquidationPrice, 2) : '–'}</td>
+                <td className={`${s.r} ${s.mono}`}>{usd(p.margin, 2)}</td>
+                <td className={`${s.r} ${s.mono} ${fund > 0n ? s.up : fund < 0n ? s.down : ''}`}>{usd(p.fundingAccrued, 2)}</td>
+                <td>
+                  <button className={s.link} onClick={() => setEdit(p)}>
+                    {t.takeProfit !== '0' || t.stopLoss !== '0' ? `${t.takeProfit !== '0' ? usd(t.takeProfit, 2) : '–'} / ${t.stopLoss !== '0' ? usd(t.stopLoss, 2) : '–'}` : 'Add'}
+                  </button>
+                </td>
+                <td className={s.r}>
+                  <button className={s.rowBtn} disabled={!!busy} onClick={() => close(p)}>
+                    {busy === p.market ? 'Confirm in wallet…' : 'Close'}
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+          {idle.map((p) => (
+            <tr key={p.market}>
+              <td>
+                <button className={s.link} onClick={() => onPick(p.market)}>
+                  {label(p.market)}
+                </button>
+              </td>
+              <td className={s.dim}>No position</td>
+              <td colSpan={5} />
+              <td className={`${s.r} ${s.mono}`}>{usd(p.margin, 2)}</td>
+              <td colSpan={3} />
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {msg && <p className={`${s.note} ${msg.ok ? s.up : s.down}`}>{msg.text}</p>}
+      {edit && <TpslDialog p={edit} onClose={() => setEdit(null)} onDone={reload} />}
+    </>
+  );
+}
+
+/** Set or remove take profit and stop loss on one position. */
+function TpslDialog({ p, onClose, onDone }: { p: Position; onClose: () => void; onDone: () => void }) {
+  const w = useWallet();
+  const cents = (v: string) => (v === '0' ? '' : (Number(v) / 1e6).toFixed(2));
+  const [tp, setTp] = useState(cents(p.trigger.takeProfit));
+  const [sl, setSl] = useState(cents(p.trigger.stopLoss));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const long = p.side === 'long';
+
+  const save = async (takeProfit: string, stopLoss: string) => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await post<{ transaction: Tx }>('/tx/tpsl', { market: p.market, takeProfit: toBase(takeProfit).toString(), stopLoss: toBase(stopLoss).toString(), from: w.address });
+      await w.send(r.transaction);
+      onDone();
+      onClose();
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className={s.dialogBack} onClick={onClose}>
+      <div className={s.dialog} role="dialog" aria-modal="true" aria-label="Take profit and stop loss" onClick={(e) => e.stopPropagation()}>
+        <h2>Take profit / stop loss</h2>
+        <p className={s.note}>
+          {label(p.market)}, {long ? 'long' : 'short'} from {usd(p.entry, 2)}. Mark price is {usd(p.mark, 2)}. When the mark reaches either price, your whole position is closed.
+        </p>
+        <label className={s.obLabel} htmlFor="tp">
+          Take profit {long ? '(above the mark)' : '(below the mark)'}
+        </label>
+        <div className={s.obInput}>
+          <input id="tp" inputMode="decimal" placeholder="None" value={tp} onChange={(e) => setTp(e.target.value.replace(/[^\d.]/g, ''))} />
+          <span>$</span>
+        </div>
+        <label className={s.obLabel} htmlFor="sl">
+          Stop loss {long ? '(below the mark)' : '(above the mark)'}
+        </label>
+        <div className={s.obInput}>
+          <input id="sl" inputMode="decimal" placeholder="None" value={sl} onChange={(e) => setSl(e.target.value.replace(/[^\d.]/g, ''))} />
+          <span>$</span>
+        </div>
+        {err && <p className="msg err">{err}</p>}
+        <div className={s.obPair}>
+          <button className="btn" disabled={busy} onClick={() => save(tp, sl)}>
+            {busy ? 'Confirm in wallet…' : 'Save'}
+          </button>
+          <button className="btn quiet" disabled={busy} onClick={() => (p.trigger.takeProfit !== '0' || p.trigger.stopLoss !== '0' ? save('0', '0') : onClose())}>
+            {p.trigger.takeProfit !== '0' || p.trigger.stopLoss !== '0' ? 'Remove both' : 'Cancel'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Hourly funding payments between longs and shorts. */
+export function FundingPanel({ f, error }: { f: Funding | null; error: string | null }) {
+  if (error) return <Msg>{error}</Msg>;
+  if (!f) return <Msg>Loading…</Msg>;
+  if (!f.history.length) return <Msg>No funding paid yet. It is settled every hour once the market trades.</Msg>;
+  return (
+    <table className={s.tbl}>
+      <thead>
+        <tr>
+          <th>Hour</th>
+          <th className={s.r}>Rate</th>
+          <th>Who paid</th>
+        </tr>
+      </thead>
+      <tbody>
+        {[...f.history].reverse().map((h) => {
+          const rate = Number(h.rateWad) / 1e18;
+          return (
+            <tr key={h.hour}>
+              <td className={s.dim}>{new Date(Number(h.hour) * 3600 * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric' })}</td>
+              <td className={`${s.r} ${s.mono} ${rate >= 0 ? s.up : s.down}`}>{pct(rate, 4)}</td>
+              <td>{rate > 0 ? 'Longs paid shorts' : rate < 0 ? 'Shorts paid longs' : 'Nobody'}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
