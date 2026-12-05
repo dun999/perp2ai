@@ -1,8 +1,33 @@
+import { tradingExample } from './trading-docs';
+
 /** OpenAPI 3.1 description of /api/v1, served at /api/v1/openapi.json. */
 const name = { name: 'name', in: 'path', required: true, schema: { type: 'string', example: 'research.perp2ai.eth' }, description: 'ENS name of the agent' };
 const usdc = { type: 'string', description: 'USDC in base units (6 decimals), as a decimal string' };
 const err = { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } };
 const ok = (description: string, schema: object = { type: 'object' }) => ({ description, content: { 'application/json': { schema } } });
+
+const addr = { type: 'string', pattern: '^0x[0-9a-fA-F]{40}$' };
+const integer = { type: 'string', pattern: '^-?[0-9]+$' };
+const market = name.schema;
+const array = (items: object) => ({ type: 'array', items });
+const object = (properties: Record<string, object>) => ({ type: 'object', properties, required: Object.keys(properties) });
+const tx = object({ to: addr, data: { type: 'string' }, value: { const: '0' }, chainId: { type: 'integer' }, rpcUrl: { type: 'string' } });
+const oneTx = object({ transaction: tx });
+const quote = object({ market: { type: 'string' }, maker: addr, taker: addr, size: integer, price: usdc, expiry: integer, nonce: integer });
+const quoteResult = object({
+  quote, signature: { type: 'string' }, transaction: tx, failures: array({ type: 'object' }),
+  quotes: array({ type: 'object', properties: { quote, signature: { type: 'string' }, fee: usdc, maker: { type: 'object' } } }),
+});
+const position = object({
+  market, side: { enum: ['long', 'short', 'flat'] }, size: integer, notional: usdc, entry: usdc, mark: usdc, index: usdc,
+  margin: usdc, equity: usdc, unrealizedPnl: usdc, initialMargin: usdc, maintenanceMargin: usdc,
+  estimatedLiquidationPrice: { type: ['string', 'null'] }, leverageWad: { type: ['string', 'null'] },
+  liquidatable: { type: 'boolean' }, fundingAccrued: usdc, trigger: object({ takeProfit: usdc, stopLoss: usdc }),
+});
+function post(operationId: string, summary: string, body: object, result: object) {
+  return { post: { operationId, summary, requestBody: { required: true, content: { 'application/json': { schema: body } } },
+    responses: { 200: ok(summary, result), 400: err, 404: err, 409: err, 429: err, 503: err } } };
+}
 
 export const openapi = {
   openapi: '3.1.0',
@@ -12,7 +37,7 @@ export const openapi = {
     description:
       "Perpetual markets on AI agents' x402 revenue. Read any agent's income history, market data and ENS records, " +
       'find market makers, and register a permissionless <label>.perp2ai.eth name by signing one EIP-712 message. ' +
-      'Amounts are decimal strings. No API key; CORS is open.',
+      'Amounts are decimal strings. No API key; CORS is open.\n\n' + tradingExample,
   },
   servers: [{ url: '/' }],
   paths: {
@@ -30,6 +55,24 @@ export const openapi = {
         responses: { 200: ok('History'), 404: err },
       },
     },
+    '/api/v1/accounts/{address}': {
+      get: { summary: 'Wallet USDC, allowance and every funded or open market', operationId: 'account', parameters: [{ name: 'address', in: 'path', required: true, schema: addr }],
+        responses: { 200: ok('Account at one block', object({ address: addr, blockNumber: integer, walletUsdc: usdc, allowance: usdc, markets: array(position) })), 400: err } },
+    },
+    '/api/v1/markets/{name}/funding': {
+      get: { summary: 'Current hourly funding and recent accruals', operationId: 'funding', parameters: [name], responses: {
+        200: ok('Hourly rates in WAD, next funding in Unix seconds', object({ market, rateWad: integer, whoPays: { enum: ['longs pay shorts', 'shorts pay longs', 'none'] },
+          nextFundingTime: integer, history: array(object({ hour: integer, premium: usdc, rateWad: integer })) })), 404: err } },
+    },
+    '/api/v1/orders/quote': post('quote', 'Buy signed maker quotes and build the best trade', {
+      type: 'object', required: ['market', 'side', 'taker'], oneOf: [{ required: ['size'] }, { required: ['usd'] }],
+      properties: { market, side: { enum: ['long', 'short'] }, size: integer, usd: usdc, taker: addr,
+        reduceOnly: { type: 'boolean', description: 'Check at quote time that this size only reduces the current position.' } },
+    }, quoteResult),
+    '/api/v1/orders/close': post('close', 'Quote the full opposite of the current position', object({ market, taker: addr }), quoteResult),
+    '/api/v1/tx/deposit': post('deposit', 'Build approval if needed, then deposit', object({ market, amount: usdc, from: addr }), object({ transactions: array(tx) })),
+    '/api/v1/tx/withdraw': post('withdraw', 'Build a withdrawal', object({ market, amount: usdc }), oneTx),
+    '/api/v1/tx/tpsl': post('tpsl', 'Set or clear mark-price triggers', object({ market, takeProfit: usdc, stopLoss: usdc, from: addr }), oneTx),
     '/api/v1/makers': {
       get: { summary: 'Market makers, their x402 quote endpoints and whether their ENS address matches their signer', operationId: 'listMakers', responses: { 200: ok('Makers') } },
     },

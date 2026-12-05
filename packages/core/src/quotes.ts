@@ -1,7 +1,7 @@
-import { getAddress, type Address, type Hex, type PublicClient } from 'viem';
+import { getAddress, verifyTypedData, type Address, type Hex, type PublicClient } from 'viem';
 import { perpMarketAbi } from './abis';
-import { quoteFromJson, type Quote, type QuoteResponse } from './eip712';
-import type { NameService } from './names';
+import { perpDomain, quoteTypes, quoteFromJson, type Quote, type QuoteResponse } from './eip712';
+import { nodeOf, type NameService } from './names';
 import { RECORDS } from './records';
 import { fetchWithPayment, type Payer } from './x402';
 
@@ -47,6 +47,8 @@ export async function buyQuotes(o: {
   taker: Address;
   payer: Payer;
   maxFee: bigint;
+  asset?: Address;
+  domain?: ReturnType<typeof perpDomain>;
 }): Promise<{ quotes: BoughtQuote[]; failures: QuoteFailure[] }> {
   const quotes: BoughtQuote[] = [];
   const failures: QuoteFailure[] = [];
@@ -57,15 +59,19 @@ export async function buyQuotes(o: {
     }
     try {
       const url = `${maker.endpoint}?market=${encodeURIComponent(o.market)}&size=${o.size}&taker=${o.taker}`;
-      const { response, paid } = await fetchWithPayment(url, { method: 'GET' }, o.payer, { maxAmount: o.maxFee });
+      const { response, paid } = await fetchWithPayment(url, { method: 'GET' }, o.payer, { maxAmount: o.maxFee, asset: o.asset });
       if (!response.ok) {
         failures.push({ maker, error: `${response.status} ${(await response.text()).slice(0, 120)}` });
         continue;
       }
       const body = (await response.json()) as QuoteResponse;
       const quote = quoteFromJson(body.quote);
-      if (getAddress(quote.maker) !== maker.address || getAddress(quote.taker) !== getAddress(o.taker) || quote.size !== o.size) {
+      if (quote.market.toLowerCase() !== nodeOf(o.market) || getAddress(quote.maker) !== maker.address || getAddress(quote.taker) !== getAddress(o.taker) || quote.size !== o.size) {
         failures.push({ maker, error: 'quote does not match request' });
+        continue;
+      }
+      if (o.domain && !await verifyTypedData({ address: maker.address, domain: o.domain, types: quoteTypes, primaryType: 'Quote', message: quote, signature: body.signature })) {
+        failures.push({ maker, error: 'invalid quote signature' });
         continue;
       }
       quotes.push({ maker, quote, signature: body.signature, fee: paid?.amount ?? 0n, feeTx: paid?.txHash });
