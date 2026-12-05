@@ -13,12 +13,15 @@ import {
   LocalNameWriter,
   localKey,
   MirrorRevenue,
+  PaymentVerifier,
   networkName,
   publicClientFor,
   type Deployment,
   type NameService,
   type NameWriter,
+  type Payer,
   type Publisher,
+  type Verifier,
   type RevenueSource,
   DEFAULT_AGENT_PARENT,
   RegistrarIndex,
@@ -27,7 +30,7 @@ import {
   withAgentNames,
   withAgentWriter,
 } from '@perp2ai/core';
-import { HederaHcsPublisher, loadDeployment, loadEnsDeployment } from '@perp2ai/core/node';
+import { HederaHcsPublisher, HederaPaymentVerifier, hederaPayer, loadDeployment, loadEnsDeployment, normaliseEcdsaKey } from '@perp2ai/core/node';
 
 export type Mode = 'local' | 'hedera';
 export const MODE: Mode = process.env.PERP2AI_MODE === 'hedera' ? 'hedera' : 'local';
@@ -39,6 +42,7 @@ export interface Ctx {
   chainId: number;
   network: string;
   pub: PublicClient;
+  key: Hex;
   wallet: Wallet;
   dep: Deployment;
   names: NameService;
@@ -70,7 +74,7 @@ export function ctx(opts: { name: string; keyIndex: number; keyEnv?: string }): 
   const pub = publicClientFor(chainId, rpcUrl);
   const dep = loadDeployment(chainId);
   if (!dep) throw new Error(`no deployment for chain ${chainId}: run pnpm dev (local) or pnpm deploy:hedera`);
-  const key = local ? localKey(opts.keyIndex) : (need(opts.keyEnv ?? 'PRIVATE_KEY') as Hex);
+  const key = local ? localKey(opts.keyIndex) : normaliseEcdsaKey(need(opts.keyEnv ?? 'PRIVATE_KEY'));
   const wallet = walletFor(key, chainId, rpcUrl);
 
   let names: NameService;
@@ -108,17 +112,41 @@ export function ctx(opts: { name: string; keyIndex: number; keyEnv?: string }): 
     : {
         mirror: need('HEDERA_MIRROR_URL'),
         topic: need('HCS_TOPIC_ID'),
-        publisher: new HederaHcsPublisher({
-          network: chainId === 295 ? 'mainnet' : 'testnet',
-          operatorId: need('HEDERA_OPERATOR_ID'),
-          operatorKey: need('HEDERA_OPERATOR_KEY'),
-        }) as Publisher,
+        // created on first publish, so only processes that post to HCS need an operator account
+        publisher: lazyPublisher(() =>
+          new HederaHcsPublisher({ network: chainId === 295 ? 'mainnet' : 'testnet', operatorId: need('HEDERA_OPERATOR_ID'), operatorKey: need('HEDERA_OPERATOR_KEY') }),
+        ),
       };
 
-  return { mode: MODE, chainId, network: networkName(chainId), pub, wallet, dep, names, nameWriter, revenue, hcs, agentNames, log };
+  return { mode: MODE, chainId, network: networkName(chainId), pub, key, wallet, dep, names, nameWriter, revenue, hcs, agentNames, log };
 }
 
-export const payerOf = (c: Ctx) => evmPayer(c.wallet, c.pub);
+function lazyPublisher(make: () => Publisher): Publisher {
+  let p: Publisher | null = null;
+  return { publish: (topic, message) => (p ??= make()).publish(topic, message) };
+}
+
+/** Pays x402 fees: ERC-20 transfers on the local chain, native HTS transfers on Hedera. */
+export function payerFor(c: Ctx, key: Hex = c.key): Payer {
+  if (c.mode === 'local') return evmPayer(key === c.key ? c.wallet : walletFor(key, c.chainId), c.pub);
+  return hederaPayer({ network: c.chainId === 295 ? 'mainnet' : 'testnet', key, mirror: need('HEDERA_MIRROR_URL') });
+}
+
+/** Checks x402 payments: receipts on the local chain; on Hedera, transaction records from the
+ *  consensus nodes (paid for by this process's account), falling back to the mirror node. */
+export function verifierFor(c: Ctx): Verifier {
+  if (c.mode === 'local') return new PaymentVerifier(c.pub);
+  return new HederaPaymentVerifier({ network: c.chainId === 295 ? 'mainnet' : 'testnet', key: c.key, mirror: need('HEDERA_MIRROR_URL') });
+}
+
+/** Seconds an x402 payment stays valid: hours on the fast-forwarded local chain, minutes on Hedera. */
+export const paymentTimeout = (c: Ctx) => (c.mode === 'local' ? 4 * 3600 : 300);
+
+/** Polling interval: fast on the local chain, gentle on public Hedera endpoints. */
+export const pace = (localMs: number, hederaMs: number) => argInt('POLL_MS', MODE === 'local' ? localMs : hederaMs);
+
+/** What the payment token is called in x402 requirements. */
+export const TOKEN_NAME = process.env.TOKEN_NAME ?? 'USD Coin';
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

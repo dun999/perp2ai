@@ -82,7 +82,8 @@ const control = findControl();
 console.log(control ? `the deployer controls ${parent} through the ${control.how}` : `the deployer does not control ${parent}; its owner will have to set the resolver`);
 if (checkOnly) process.exit(0);
 
-const r = spawnSync('forge', ['script', 'script/DeployRegistrar.s.sol', '--rpc-url', rpc, '--broadcast', '--slow'], {
+// gas comes from the node's own estimate: Sepolia prices new state above what forge's local EVM assumes
+const r = spawnSync('forge', ['script', 'script/DeployRegistrar.s.sol', '--rpc-url', rpc, '--broadcast', '--slow', '--skip-simulation', '--gas-estimate-multiplier', '110'], {
   cwd: join(root, 'contracts'),
   env: { ...env, PRIVATE_KEY: key, AGENT_PARENT: parent },
   stdio: 'inherit',

@@ -181,6 +181,9 @@ importers:
       '@perp2ai/core':
         specifier: workspace:*
         version: link:../packages/core
+      tsx:
+        specifier: 4.23.15
+        version: 4.23.15
       viem:
         specifier: 2.58.10
         version: 2.58.10(typescript@5.9.3)
@@ -188,9 +191,6 @@ importers:
       '@types/node':
         specifier: ^22.20.7
         version: 22.20.7
-      tsx:
-        specifier: 4.23.15
-        version: 4.23.15
       typescript:
         specifier: 5.9.3
         version: 5.9.3

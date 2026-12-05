@@ -16,7 +16,8 @@ export interface Publisher {
 const fromB64 = (s: string) => new TextDecoder().decode(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)));
 
 export async function readTopic(mirrorBase: string, topicId: string, afterSeq: number, limit = 100): Promise<TopicMessage[]> {
-  const url = `${mirrorBase}/api/v1/topics/${topicId}/messages?sequencenumber=gt:${afterSeq}&limit=${limit}&order=asc`;
+  // sequence numbers start at 1, and the mirror node rejects gt:0
+  const url = `${mirrorBase}/api/v1/topics/${topicId}/messages?sequencenumber=gte:${Math.max(1, afterSeq + 1)}&limit=${limit}&order=asc`;
   const r = await fetch(url);
   if (r.status === 404) return [];
   if (!r.ok) throw new Error(`topic read ${r.status}`);

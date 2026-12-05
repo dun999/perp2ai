@@ -1,0 +1,26 @@
+# perp2ai.firdanrifaldi.com: imported from /etc/caddy/Caddyfile. Perp2AI runs in Docker
+# (/opt/perp2ai, docker compose) with every port on 127.0.0.1.
+perp2ai.firdanrifaldi.com {
+	encode zstd gzip
+	header {
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+	request_header -X-Middleware-Subrequest
+
+	@static path /_next/static/*
+	header @static Cache-Control "public, max-age=31536000, immutable"
+
+	# the demo agents' x402 services and the market makers' quote endpoints, as named in ENS
+	handle_path /x402/* {
+		reverse_proxy 127.0.0.1:4100
+	}
+	handle_path /makers/0/* {
+		reverse_proxy 127.0.0.1:4201
+	}
+	handle_path /makers/1/* {
+		reverse_proxy 127.0.0.1:4202
+	}
+	reverse_proxy 127.0.0.1:3400
+}

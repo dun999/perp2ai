@@ -100,27 +100,40 @@ pnpm typecheck
 
 ## Hedera testnet + Sepolia ENS
 
-1. Copy `.env.example` to `.env` and fill in the operator account, keys and indexer addresses.
-2. `pnpm --filter @perp2ai/agents hedera:topic` creates the HCS topic; put `HCS_TOPIC_ID` in `.env`.
-3. `pnpm deploy:hedera` deploys against Hedera's JSON-RPC relay with the testnet USDC token
-   (`USDC_ADDRESS`) and arms the HIP-1215 health check.
-4. Register `perp2ai.eth` (or your `AGENT_PARENT`) in the ENS app on Sepolia to the deployer, then
-   `pnpm deploy:names`. It deploys `AgentRegistrar`, makes it the parent's resolver (ENS v2 registry,
-   v1 registry or NameWrapper, whichever holds the name) and writes `deployments/ens-11155111.json`.
-   `pnpm deploy:names --check` only reports. Fund `ENS_RELAYER_KEY` with Sepolia ETH for gasless
-   registrations.
-5. Market makers claim names with `perp2ai.quote` pointing at their public quote URL; agents claim
-   theirs at `/agents` or through the API.
-6. Run it: `docker compose up -d --build` starts the web app, three indexers, the relayer, two market
-   makers and the liquidator from `.env`. `docker compose --profile https up -d` adds Caddy with
-   automatic HTTPS for `DOMAIN` and serves the makers at `https://DOMAIN/makers/<n>/quote`.
-   Without Docker: `PERP2AI_MODE=hedera INDEXER_KEY=0x… pnpm --filter @perp2ai/agents indexer`, and
-   `NEXT_PUBLIC_CHAIN_ID=296 NEXT_PUBLIC_RPC_URL=… ENS_RPC_URL=… pnpm web`.
+Live at https://perp2ai.firdanrifaldi.com. To run your own:
+
+1. **Accounts, token, topic.** With a funded Hedera testnet ECDSA account (and, for names, a Sepolia
+   test key):
+   `HEDERA_OPERATOR_ID=0.0.x HEDERA_OPERATOR_KEY=… SEPOLIA_KEY=0x… PUBLIC_URL=https://your.domain pnpm --filter @perp2ai/agents hedera:setup`.
+   It derives a key per role from the operator key, creates and funds the accounts, creates the
+   test USDC token (HTS, 6 decimals) and the HCS topic, creates the payers early (indexers only count
+   payers that have existed for `MIN_PAYER_AGE_DAYS`), and writes `.env`, `.env.server` (no operator,
+   deployer or Sepolia master key) and the public `deployments/accounts-296.json`. Re-running tops
+   accounts up.
+2. **Contracts.** `pnpm deploy:hedera` deploys through Hedera's JSON-RPC relay, applies the testnet
+   listing rules from `.env` (`MIN_ACTIVE_DAYS=1`) and arms HIP-1215 health checks. Send the
+   `PerpMarket` contract some HBAR: each scheduled check is billed to it.
+3. **Names.** `ENS_DEPLOYER_KEY=… node scripts/register-parent.mjs` registers `perp2ai.eth` on
+   Sepolia's ENS v2 registrar (commit, wait a minute, register; paid in Sepolia test USDC, which anyone
+   can mint). `pnpm deploy:names` deploys `AgentRegistrar` and makes it the parent's resolver (ENS v2
+   registry, v1 registry or NameWrapper, whichever holds the name). `pnpm --filter @perp2ai/agents
+   hedera:names` registers the demo agents and makers with their Hedera addresses and public endpoints.
+4. **Run.** Copy the repo, `.env.server` (as `.env`) and `deployments/` to a server, then
+   `docker compose up -d`: the web app, the four demo agents' x402 services, their payers, three
+   indexers, the relayer, two market makers, the liquidator, two traders and two hedgers. Ports bind
+   to 127.0.0.1; put a reverse proxy in front (`deploy/perp2ai.caddy`), or use
+   `docker compose --profile https up -d` for the bundled Caddy.
+
+Testnet differences: agents list after 1 day of payments instead of 7, and payers count after 1 day
+instead of 14. Everything settles in the test USDC token, which the site hands out (with a little
+HBAR for gas) from its faucet.
 
 ### Notes
 
-- x402 payments are verified from the USDC transfer in the payer's transaction receipt (amount,
-  recipient, payer, age, single use), so no facilitator is needed on either chain.
+- No x402 facilitator on either chain. On Hedera a payment is a native HTS transfer signed by the
+  payer, and the payee checks it on the mirror node by transaction id (token, amount, payee, payer,
+  age, single use). Locally it is an ERC-20 transfer checked against its receipt. The indexers read
+  the same mirror-node records to build each agent's revenue index.
 - Locally the same `AgentRegistrar` runs on the local chain, with a stand-in ENS registry for the
   parent. On testnet, agent names are read from the registrar and every other name through viem.
 - The local demo's agents, payers and rates are simulated; every number on screen still comes from

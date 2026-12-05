@@ -13,3 +13,4 @@ export * from './local';
 export * from './deployment';
 export * from './quotes';
 export * from './history';
+export * from './keys';

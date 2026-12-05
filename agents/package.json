@@ -17,16 +17,18 @@
     "liquidator": "tsx src/liquidator.ts",
     "hedger": "tsx src/hedger.ts",
     "stack": "tsx src/local-up.ts",
-    "hedera:topic": "tsx src/hedera-topic.ts"
+    "hedera:topic": "tsx src/hedera-topic.ts",
+    "hedera:setup": "tsx src/hedera-setup.ts",
+    "hedera:names": "tsx src/hedera-names.ts"
   },
   "dependencies": {
     "@perp2ai/core": "workspace:*",
     "viem": "2.58.10",
-    "@hashgraph/sdk": "2.81.0"
+    "@hashgraph/sdk": "2.81.0",
+    "tsx": "4.23.15"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
-    "tsx": "4.23.15",
     "typescript": "5.9.3"
   }
 }

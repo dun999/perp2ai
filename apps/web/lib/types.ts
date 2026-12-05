@@ -79,7 +79,8 @@ export interface QuoteDTO {
   quote: { market: Hex; maker: Address; taker: Address; size: string; price: string; expiry: string; nonce: string };
   signature: Hex;
   fee: string;
-  feeTx?: Hex;
+  /** EVM transaction hash or Hedera transaction id */
+  feeTx?: string;
 }
 
 export interface PublicConfig {
@@ -89,6 +90,8 @@ export interface PublicConfig {
   perp: Address | null;
   usdc: Address | null;
   oracle: Address | null;
+  /** test USDC (and gas) on request: always on the local stack, on testnet when a faucet key is set */
+  faucet: boolean;
 }
 
 /** /api/v1/agents/{name}/revenue */

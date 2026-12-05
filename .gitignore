@@ -9,3 +9,4 @@ deployments/31337.json
 .env.local
 *.log
 .local
+.env.server

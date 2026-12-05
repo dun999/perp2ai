@@ -3,8 +3,8 @@
  * listing, shorts part of its own revenue (insiders may only short, capped at R), and discloses
  * the hedge in its ENS records.
  */
-import { DEMO_AGENTS, RECORDS, WAD, bestQuote, buyQuotes, discoverMakers, evmPayer, fmtUsd, mockUsdcAbi, nodeOf, perpMarketAbi, usdc } from '@perp2ai/core';
-import { MODE, ctx, every, revertReason } from './lib/ctx';
+import { DEMO_AGENTS, RECORDS, WAD, bestQuote, buyQuotes, discoverMakers, fmtUsd, mockUsdcAbi, nodeOf, perpMarketAbi, usdc } from '@perp2ai/core';
+import { MODE, ctx, every, pace, payerFor, revertReason } from './lib/ctx';
 
 const agent = DEMO_AGENTS.find((a) => a.name === (process.env.HEDGE_AGENT ?? 'summarizer.perp2ai.eth'))!;
 const name = process.env.HEDGE_AGENT ?? agent.name;
@@ -15,7 +15,7 @@ const hedgeShare = Number(process.env.HEDGE_SHARE ?? 0.25);
 let done = false;
 
 c.log(`hedger for ${name} (${me})`);
-await every(4000, async () => {
+await every(pace(4000, 300_000), async () => {
   if (done) return;
   const m = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarket', args: [id] });
   if (!m.listed) return;
@@ -37,7 +37,7 @@ await every(4000, async () => {
     await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'deposit', args: [id, margin] }) });
   }
   const size = target - acct.size;
-  const { quotes } = await buyQuotes({ makers: await discoverMakers(c.pub, c.dep.perp, c.names), market: name, size, taker: me, payer: evmPayer(c.wallet, c.pub), maxFee: usdc(0.05) });
+  const { quotes } = await buyQuotes({ makers: await discoverMakers(c.pub, c.dep.perp, c.names), market: name, size, taker: me, payer: payerFor(c), maxFee: usdc(0.05) });
   const best = bestQuote(quotes);
   if (!best) return;
   try {

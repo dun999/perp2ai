@@ -136,8 +136,9 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
   const faucet = () =>
     run('faucet', async () => {
       const r = await fetch('/api/faucet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address: w.address }) });
-      if (!r.ok) throw new Error((await r.json()).error);
-      return 'Added 10,000 test USDC to your wallet';
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error);
+      return j.message ?? 'Sent test USDC';
     });
 
   const pnl = acct ? Number(BigInt(acct.equity) - BigInt(acct.collateral)) / 1e6 : 0;
@@ -161,9 +162,9 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
           <dd>{acct ? usd(acct.collateral, 2) : '…'}</dd>
         </div>
       </dl>
-      {w.cfg.local && acct && BigInt(acct.walletUsdc) < 100_000_000n && (
+      {w.cfg.faucet && acct && BigInt(acct.walletUsdc) < 100_000_000n && (
         <button className="btn quiet block" disabled={!!busy} onClick={faucet}>
-          {busy === 'faucet' ? 'Minting…' : 'Get 10,000 test USDC'}
+          {busy === 'faucet' ? 'Sending…' : w.cfg.local ? 'Get 10,000 test USDC' : 'Get test USDC and gas'}
         </button>
       )}
       <div className="field">

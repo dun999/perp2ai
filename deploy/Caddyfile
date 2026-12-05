@@ -1,14 +1,17 @@
-# HTTPS in front of the web app and the market makers' x402 quote endpoints.
-# Set DOMAIN in .env. Makers' ENS records then point at https://DOMAIN/makers/<n>/quote.
+# HTTPS for the web app, the demo agents' x402 services and the market makers' quote endpoints,
+# matching the URLs written to their ENS records (PUBLIC_URL). Set DOMAIN in .env.
 {$DOMAIN} {
 	encode zstd gzip
+	request_header -X-Middleware-Subrequest
 
+	handle_path /x402/* {
+		reverse_proxy x402:4100
+	}
 	handle_path /makers/0/* {
 		reverse_proxy maker-0:4201
 	}
 	handle_path /makers/1/* {
 		reverse_proxy maker-1:4202
 	}
-
 	reverse_proxy web:3000
 }

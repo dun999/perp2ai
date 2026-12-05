@@ -67,7 +67,7 @@ export function WalletProvider({ cfg, children }: { cfg: PublicConfig; children:
     } catch {
       await eth.request({
         method: 'wallet_addEthereumChain',
-        params: [{ chainId: numberToHex(chain.id), chainName: chain.name, nativeCurrency: chain.nativeCurrency, rpcUrls: [cfg.rpcUrl] }],
+        params: [{ chainId: numberToHex(chain.id), chainName: chain.name, nativeCurrency: chain.nativeCurrency, rpcUrls: [cfg.rpcUrl], blockExplorerUrls: chain.blockExplorers ? [chain.blockExplorers.default.url] : undefined }],
       });
     }
     setWallet(createWalletClient({ account: addr, chain, transport: custom(eth) }));

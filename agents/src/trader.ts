@@ -9,7 +9,6 @@ import {
   bestQuote,
   buyQuotes,
   discoverMakers,
-  evmPayer,
   fmtPct,
   fmtUsd,
   growthPerDay,
@@ -18,13 +17,13 @@ import {
   perpMarketAbi,
   usdc,
 } from '@perp2ai/core';
-import { argInt, ctx, every, revertReason, rng } from './lib/ctx';
+import { argInt, ctx, every, pace, payerFor, revertReason, rng } from './lib/ctx';
 
 const n = argInt('TRADER', 0);
 const strategy = process.env.STRATEGY ?? (n % 2 === 0 ? 'momentum' : 'fade');
 const c = ctx({ name: `trader-${n}`, keyIndex: ROLES.traders[n], keyEnv: 'TRADER_KEY' });
 const me = c.wallet.account.address;
-const payer = evmPayer(c.wallet, c.pub);
+const payer = payerFor(c);
 const rand = rng(100 + n);
 
 async function ensureCollateral(id: `0x${string}`, index: bigint) {
@@ -42,7 +41,7 @@ async function ensureCollateral(id: `0x${string}`, index: bigint) {
 }
 
 c.log(`trader ${n} (${strategy}) ${me}`);
-await every(7000 + n * 1500, async () => {
+await every(pace(7000 + n * 1500, argInt('TRADE_EVERY_SEC', 3 * 3600) * 1000 + n * 600_000), async () => {
   const markets = (await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarkets' })).filter((m) => m.listed);
   if (!markets.length) return;
   const m = markets[Math.floor(rand() * markets.length)];

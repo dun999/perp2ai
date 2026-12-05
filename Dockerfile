@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Two images from one build: `web` (Next.js standalone server) and `agents` (indexers, relayer,
-# market makers, liquidator; pick one with the command, e.g. `indexer`).
+# market makers, liquidator, ...; pick one with the command, e.g. `src/indexer.ts`).
 #   docker compose build && docker compose up -d
 FROM node:22-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH NEXT_TELEMETRY_DISABLED=1
@@ -39,9 +39,24 @@ EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s CMD node -e "fetch('http://127.0.0.1:3000/api/v1').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "apps/web/server.js"]
 
-FROM source AS agents
+# agents only need their own production dependencies (tsx runs the TypeScript in-process)
+FROM base AS agents-deps
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY packages/core/package.json packages/core/
+COPY agents/package.json agents/
+# then drop pnpm's caches and the React Native tooling that @hashgraph/sdk lists as an optional peer
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --prod --filter "@perp2ai/agents..." \
+ && rm -rf /root/.cache /root/.local/share/pnpm \
+    node_modules/.pnpm/react-native@* node_modules/.pnpm/@react-native* node_modules/.pnpm/hermes-* \
+    node_modules/.pnpm/react-devtools-core@* node_modules/.pnpm/fb-dotslash@*
+
+FROM agents-deps AS agents
+COPY packages packages
+COPY agents agents
+COPY deployments deployments
 ENV NODE_ENV=production PERP2AI_MODE=hedera BIND_HOST=0.0.0.0
 WORKDIR /app/agents
 USER node
-ENTRYPOINT ["pnpm", "run"]
-CMD ["indexer"]
+# one node process per agent (tsx loaded in-process); pick the agent with the command
+ENTRYPOINT ["node", "--import", "tsx"]
+CMD ["src/indexer.ts"]

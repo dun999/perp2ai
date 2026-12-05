@@ -23,11 +23,13 @@ import {
   type Report,
   type ReportMessage,
 } from '@perp2ai/core';
-import { argInt, chainNow, ctx, every } from './lib/ctx';
+import { argInt, chainNow, ctx, every, pace } from './lib/ctx';
 
 const n = argInt('INDEXER', 0);
 const c = ctx({ name: `indexer-${n}`, keyIndex: ROLES.indexers[n], keyEnv: 'INDEXER_KEY' });
 const me = c.wallet.account.address;
+// payers must be this old to count; 14 days by default, shorter on a fresh testnet
+const rules = { minPayerAgeSec: Number(process.env.MIN_PAYER_AGE_DAYS ?? 14) * DAY };
 const extra = (process.env.AGENTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 /**
@@ -59,9 +61,9 @@ async function indexOne(name: string, epoch: number, now: number, always = true)
       profiledAt.set(p, epoch);
     }
   }
-  const r = computeIndex({ agent: agentId, owner: ownerId, payments, profiles, now });
+  const r = computeIndex({ agent: agentId, owner: ownerId, payments, profiles, now, rules });
   // the same filters over 14 days give the outside-payer history used for volatility and age
-  const r14 = computeIndex({ agent: agentId, owner: ownerId, payments, profiles, now, rules: { windowSec: 14 * DAY } });
+  const r14 = computeIndex({ agent: agentId, owner: ownerId, payments, profiles, now, rules: { ...rules, windowSec: 14 * DAY } });
   const outside = new Set([...r14.perPayer.keys()].filter((p) => !r14.dropped.ownerFunded.includes(p) && !r14.dropped.noHistory.includes(p)));
   const eligible = (p: { from: string }) => outside.has(p.from.toLowerCase());
   const daily = dailySeries(payments, now, 14, eligible);
@@ -91,8 +93,8 @@ async function indexOne(name: string, epoch: number, now: number, always = true)
 }
 
 let lastEpoch = 0;
-c.log(`indexer ${n} (${me}) posting to HCS topic ${c.hcs.topic}`);
-await every(1500, async () => {
+c.log(`indexer ${n} (${me}) posting to HCS topic ${c.hcs.topic}, payers count after ${rules.minPayerAgeSec / DAY} days`);
+await every(pace(1500, 30_000), async () => {
   const now = await chainNow(c.pub);
   const epoch = Math.floor(now / 3600);
   if (epoch <= lastEpoch) return;

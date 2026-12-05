@@ -40,7 +40,7 @@ export const deployment = () => loadDeployment(CHAIN_ID);
 
 export function publicConfig(): PublicConfig {
   const d = deployment();
-  return { chainId: CHAIN_ID, rpcUrl: RPC_URL, local: IS_LOCAL, perp: d?.perp ?? null, usdc: d?.usdc ?? null, oracle: d?.oracle ?? null };
+  return { chainId: CHAIN_ID, rpcUrl: RPC_URL, local: IS_LOCAL, perp: d?.perp ?? null, usdc: d?.usdc ?? null, oracle: d?.oracle ?? null, faucet: IS_LOCAL || !!process.env.FAUCET_KEY };
 }
 
 let ensPub: PublicClient | null = null;

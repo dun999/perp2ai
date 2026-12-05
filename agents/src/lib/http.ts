@@ -5,7 +5,7 @@ import {
   encodeX402,
   paymentRequired,
   type PaymentRequirements,
-  type PaymentVerifier,
+  type Verifier,
   type SettleResponse,
 } from '@perp2ai/core';
 
@@ -51,7 +51,7 @@ export const json = (body: unknown, status = 200, headers: Record<string, string
 export async function x402(
   req: Request,
   requirements: PaymentRequirements,
-  verifier: PaymentVerifier,
+  verifier: Verifier,
 ): Promise<{ paid: false; response: Response } | { paid: true; settle: SettleResponse; header: Record<string, string> }> {
   const header = req.headers.get(PAYMENT_HEADER);
   if (!header) return { paid: false, response: json(paymentRequired(requirements), 402) };

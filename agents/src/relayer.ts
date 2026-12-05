@@ -17,7 +17,7 @@ import {
   type Report,
   type ReportMessage,
 } from '@perp2ai/core';
-import { ctx, every } from './lib/ctx';
+import { argInt, ctx, every, pace } from './lib/ctx';
 
 const c = ctx({ name: 'relayer', keyIndex: ROLES.relayer, keyEnv: 'RELAYER_KEY' });
 
@@ -31,6 +31,11 @@ const buckets = new Map<string, Signed[]>();
 const nameOf = new Map<Hex, string>();
 let lastSeq = 0;
 let lastHour = 0;
+// every submission costs gas: relay listed markets every RELAY_EVERY_HOURS (within maxIndexAge), and
+// unlisted ones as soon as a report says they qualify, otherwise every UNLISTED_EVERY_HOURS
+const relayEvery = argInt('RELAY_EVERY_HOURS', 1);
+const unlistedEvery = argInt('UNLISTED_EVERY_HOURS', 1);
+const lastRelayed = new Map<Hex, bigint>();
 
 async function ingest() {
   const msgs = await readTopic(c.hcs.mirror, c.hcs.topic, lastSeq);
@@ -76,6 +81,15 @@ async function relay() {
     const current = await c.pub.readContract({ address: c.dep.oracle, abi: indexOracleAbi, functionName: 'getIndex', args: [market] });
     for (const [k, l] of buckets) if (l[0].report.market === market && l[0].report.epoch <= epoch) buckets.delete(k);
     if (epoch <= current.epoch) continue;
+    const mkt = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarket', args: [market] });
+    const since = current.epoch > 0n ? epoch - (lastRelayed.get(market) ?? current.epoch) : BigInt(1e9);
+    if (mkt.listed && since < BigInt(relayEvery)) continue;
+    if (!mkt.listed && since < BigInt(unlistedEvery)) {
+      const p = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'params' });
+      const r = list[0].report;
+      if (r.payers < p[10] || r.activeDays < p[11] || r.revenue === 0n) continue;
+    }
+    lastRelayed.set(market, epoch);
     // the oracle wants signers in increasing order
     const sorted = [...list].sort((a, b) => (BigInt(a.signer) < BigInt(b.signer) ? -1 : 1));
     const hash = await c.wallet.writeContract({
@@ -121,16 +135,23 @@ async function writeSponsoredRecords(market: Hex, name: string) {
 async function keeper() {
   const block = await c.pub.getBlock();
   const hour = Math.floor(Number(block.timestamp) / 3600);
-  if (hour <= lastHour) return;
+  if (hour < lastHour + argInt('FUNDING_EVERY_HOURS', 1)) return;
   lastHour = hour;
   const ids = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'marketIds' });
   for (const id of ids) {
     try {
       const h1 = await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'accrueFunding', args: [id] });
       await c.pub.waitForTransactionReceipt({ hash: h1 });
-      if (c.mode === 'local') {
+      // locally the keeper sweeps every hour; on Hedera the sweep is a HIP-1215 schedule that re-arms
+      // itself, and the keeper only arms it (anyone may) when a market has none pending
+      const [enabled, next] = await Promise.all([
+        c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'scheduleEnabled' }),
+        c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'nextHealthCheckAt', args: [id] }),
+      ]);
+      if (c.mode === 'local' || (enabled && Number(next) + 3600 < Number(block.timestamp))) {
         const h2 = await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'healthCheck', args: [id] });
         await c.pub.waitForTransactionReceipt({ hash: h2 });
+        if (c.mode !== 'local') c.log(`armed the HIP-1215 health check for ${id.slice(0, 10)}`);
       }
     } catch {
       // stale index for this market: the next report fixes it
@@ -139,7 +160,7 @@ async function keeper() {
 }
 
 c.log(`relayer ${getAddress(c.wallet.account.address)} reading HCS topic ${c.hcs.topic}`);
-await every(1000, async () => {
+await every(pace(1000, 20_000), async () => {
   await ingest();
   await relay();
   await keeper();

@@ -21,6 +21,13 @@ import {NameHash} from "../src/libraries/NameHash.sol";
 ///                      AGENT_PARENT (default perp2ai.eth). Local stack only; on testnet the registrar
 ///                      goes on the ENS chain with DeployRegistrar.s.sol.
 ///   HEALTH_SCHEDULE    true to arm HIP-1215 health checks (Hedera only)
+///   HEALTH_INTERVAL    seconds between scheduled health checks (default 1 hour)
+///   HEALTH_BATCH       accounts checked per scheduled call (default 25)
+///   HEALTH_GAS         gas limit of each scheduled call (default 3,000,000)
+///   MIN_ACTIVE_DAYS    days of payment history before an agent can be listed (default 7)
+///   MIN_PAYERS         distinct outside payers before an agent can be listed (default 10)
+///   SMALL_REVENUE      weekly revenue, USDC base units, under which leverage is capped lower
+///   MAX_INDEX_AGE      seconds an oracle index stays usable (default 3 hours)
 contract Deploy is Script {
     function run() external {
         uint256 pk = vm.envUint("PRIVATE_KEY");
@@ -48,7 +55,15 @@ contract Deploy is Script {
             names = address(registry);
             registrar = address(r);
         }
-        if (schedule) perp.setHealthSchedule(true, 1 hours, 25, 3_000_000);
+        if (schedule) {
+            perp.setHealthSchedule(
+                true,
+                uint64(vm.envOr("HEALTH_INTERVAL", uint256(1 hours))),
+                uint32(vm.envOr("HEALTH_BATCH", uint256(25))),
+                vm.envOr("HEALTH_GAS", uint256(3_000_000))
+            );
+        }
+        _listingRules(perp);
         vm.stopBroadcast();
 
         string memory k = "deployment";
@@ -68,5 +83,34 @@ contract Deploy is Script {
         console2.log("perp  ", address(perp));
         console2.log("names ", names);
         console2.log("agent registrar", registrar);
+    }
+
+    /// Listing rules from the environment, so a fresh testnet can list agents sooner than mainnet.
+    function _listingRules(PerpMarket perp) internal {
+        PerpMarket.Params memory p = _params(perp);
+        p.minActiveDays = uint32(vm.envOr("MIN_ACTIVE_DAYS", uint256(p.minActiveDays)));
+        p.minPayers = uint32(vm.envOr("MIN_PAYERS", uint256(p.minPayers)));
+        p.smallRevenue = vm.envOr("SMALL_REVENUE", p.smallRevenue);
+        p.maxIndexAge = uint64(vm.envOr("MAX_INDEX_AGE", uint256(p.maxIndexAge)));
+        perp.setParams(p);
+    }
+
+    function _params(PerpMarket perp) internal view returns (PerpMarket.Params memory p) {
+        (
+            p.takerFeeBps,
+            p.liqFeeBps,
+            p.mmOfImBps,
+            p.oiCapBps,
+            p.maxPremiumBps,
+            p.markAlphaBps,
+            p.fundingDivisor,
+            p.volTargetBps,
+            p.maxLeverageBps,
+            p.smallAgentLeverageBps,
+            p.minPayers,
+            p.minActiveDays,
+            p.maxIndexAge,
+            p.smallRevenue
+        ) = perp.params();
     }
 }

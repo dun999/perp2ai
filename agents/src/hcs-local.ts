@@ -35,9 +35,11 @@ serve(port, async (req) => {
     return json(msg);
   }
 
-  const gt = Number((url.searchParams.get('sequencenumber') ?? 'gt:0').split(':')[1] ?? 0);
+  // sequencenumber=gt:N or gte:N, as on the mirror node
+  const [op, n] = (url.searchParams.get('sequencenumber') ?? 'gte:1').split(':');
+  const from = Number(n ?? 1) + (op === 'gt' ? 1 : 0);
   const limit = Math.min(Number(url.searchParams.get('limit') ?? 100), 100);
-  return json({ messages: list.filter((x) => x.sequence_number > gt).slice(0, limit), links: { next: null } });
+  return json({ messages: list.filter((x) => x.sequence_number >= from).slice(0, limit), links: { next: null } });
 });
 
 console.log(`HCS emulator on http://127.0.0.1:${port}`);

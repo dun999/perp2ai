@@ -373,6 +373,9 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         if (scheduleEnabled && block.timestamp >= nextHealthCheckAt[id]) _scheduleHealthCheck(id);
     }
 
+    /// @notice HIP-1215 bills each scheduled health check to this contract, so it holds a little HBAR.
+    receive() external payable {}
+
     /// @notice Arm the HIP-1215 schedule for a market (first call; later ones re-arm themselves).
     function startHealthChecks(bytes32 id) external onlyOwner {
         _listed(id);

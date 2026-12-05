@@ -30,7 +30,8 @@ export interface BoughtQuote {
   quote: Quote;
   signature: Hex;
   fee: bigint;
-  feeTx?: Hex;
+  /** EVM transaction hash or Hedera transaction id of the quote fee */
+  feeTx?: string;
 }
 
 export interface QuoteFailure {

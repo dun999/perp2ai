@@ -1,5 +1,6 @@
-# Perp2AI on Hedera testnet with names on Sepolia ENS. Everything reads .env (see .env.example).
-#   docker compose up -d --build           web + agents
+# Perp2AI on Hedera testnet with agent names on Sepolia ENS. Reads .env (agents/src/hedera-setup.ts
+# writes one; see .env.example).
+#   docker compose up -d                   web + every agent, ports on 127.0.0.1 for a reverse proxy
 #   docker compose --profile https up -d   adds Caddy with automatic HTTPS for $DOMAIN
 name: perp2ai
 
@@ -8,8 +9,10 @@ x-agent: &agent
   image: perp2ai-agents
   env_file: .env
   restart: unless-stopped
+  init: true
   volumes:
     - ./deployments:/app/deployments:ro
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
 
 services:
   web:
@@ -22,41 +25,77 @@ services:
     image: perp2ai-web
     env_file: .env
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
     volumes:
       - ./deployments:/app/deployments:ro
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
 
-  # three independent indexers; the oracle takes the median once QUORUM of them agree
+  # the four demo agents, selling their services over x402 at /x402/<label>/v1/run
+  x402:
+    <<: *agent
+    command: ["src/underlying.ts"]
+    environment: { SERVE: "research,codereview,summarizer,translator", AGENT_PORT: "4100", PUBLIC_URL: "${PUBLIC_URL}/x402" }
+    ports: ["127.0.0.1:${X402_PORT:-4100}:4100"]
+
+  # their customers, and the summarizer owner's sybils
+  payers:
+    <<: *agent
+    command: ["src/payers.ts"]
+    environment: { SERVICE_BASE: "http://x402:4100" }
+    depends_on: [x402]
+
+  # three independent indexers, each paying for its own HCS messages; the oracle takes the median
   indexer-0:
     <<: *agent
-    command: ["indexer"]
-    environment: { INDEXER: "0", INDEXER_KEY: "${INDEXER_KEY_0}" }
+    command: ["src/indexer.ts"]
+    environment: { INDEXER: "0", INDEXER_KEY: "${INDEXER_KEY_0}", HEDERA_OPERATOR_ID: "${INDEXER_ID_0}", HEDERA_OPERATOR_KEY: "${INDEXER_KEY_0}" }
   indexer-1:
     <<: *agent
-    command: ["indexer"]
-    environment: { INDEXER: "1", INDEXER_KEY: "${INDEXER_KEY_1}" }
+    command: ["src/indexer.ts"]
+    environment: { INDEXER: "1", INDEXER_KEY: "${INDEXER_KEY_1}", HEDERA_OPERATOR_ID: "${INDEXER_ID_1}", HEDERA_OPERATOR_KEY: "${INDEXER_KEY_1}" }
   indexer-2:
     <<: *agent
-    command: ["indexer"]
-    environment: { INDEXER: "2", INDEXER_KEY: "${INDEXER_KEY_2}" }
+    command: ["src/indexer.ts"]
+    environment: { INDEXER: "2", INDEXER_KEY: "${INDEXER_KEY_2}", HEDERA_OPERATOR_ID: "${INDEXER_ID_2}", HEDERA_OPERATOR_KEY: "${INDEXER_KEY_2}" }
 
   relayer:
     <<: *agent
-    command: ["relayer"]
+    command: ["src/relayer.ts"]
 
   maker-0:
     <<: *agent
-    command: ["maker"]
-    environment: { MAKER: "0", MAKER_PORT: "4201", MAKER_KEY: "${MAKER_KEY_0}", MAKER_NAME: "${MAKER_NAME_0}" }
+    command: ["src/market-maker.ts"]
+    environment: { MAKER: "0", MAKER_PORT: "4201", MAKER_KEY: "${MAKER_KEY_0}", MAKER_NAME: "${MAKER_NAME_0}", PUBLIC_URL: "${PUBLIC_URL}/makers/0" }
+    ports: ["127.0.0.1:${MAKER_PORT_0:-4201}:4201"]
   maker-1:
     <<: *agent
-    command: ["maker"]
-    environment: { MAKER: "1", MAKER_PORT: "4202", MAKER_KEY: "${MAKER_KEY_1}", MAKER_NAME: "${MAKER_NAME_1}" }
+    command: ["src/market-maker.ts"]
+    environment: { MAKER: "1", MAKER_PORT: "4202", MAKER_KEY: "${MAKER_KEY_1}", MAKER_NAME: "${MAKER_NAME_1}", PUBLIC_URL: "${PUBLIC_URL}/makers/1" }
+    ports: ["127.0.0.1:${MAKER_PORT_1:-4202}:4202"]
 
   liquidator:
     <<: *agent
-    command: ["liquidator"]
+    command: ["src/liquidator.ts"]
+
+  # traders with opposite views, once markets are listed
+  trader-0:
+    <<: *agent
+    command: ["src/trader.ts"]
+    environment: { TRADER: "0", TRADER_KEY: "${TRADER_KEY_0}" }
+  trader-1:
+    <<: *agent
+    command: ["src/trader.ts"]
+    environment: { TRADER: "1", TRADER_KEY: "${TRADER_KEY_1}" }
+
+  # owners of the sponsored agents opt in and short part of their own revenue
+  hedger-summarizer:
+    <<: *agent
+    command: ["src/hedger.ts"]
+    environment: { HEDGE_AGENT: "summarizer.perp2ai.eth", OWNER_KEY: "${OWNER_KEY_2}" }
+  hedger-research:
+    <<: *agent
+    command: ["src/hedger.ts"]
+    environment: { HEDGE_AGENT: "research.perp2ai.eth", OWNER_KEY: "${OWNER_KEY_0}", HEDGE_SHARE: "0.15" }
 
   caddy:
     image: caddy:2.10
@@ -67,7 +106,7 @@ services:
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
-    depends_on: [web, maker-0, maker-1]
+    depends_on: [web, x402, maker-0, maker-1]
 
 volumes:
   caddy-data: {}

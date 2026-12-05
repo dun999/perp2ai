@@ -1,6 +1,7 @@
 import { createWalletClient, http, isAddress, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { ROLES, buyQuotes, chainFor, discoverMakers, evmPayer, localKey, quoteToJson, usdc } from '@perp2ai/core';
+import { hederaPayer } from '@perp2ai/core/node';
 import { CHAIN_ID, IS_LOCAL, RPC_URL, deployment, names, pub } from '@/lib/server';
 import type { QuoteDTO } from '@/lib/types';
 
@@ -20,7 +21,10 @@ export async function POST(req: Request) {
   const key = (process.env.QUOTE_BUYER_KEY as Hex | undefined) ?? (IS_LOCAL ? localKey(ROLES.webQuoter) : undefined);
   if (!d || !ns || !key) return Response.json({ error: 'quote agent not configured' }, { status: 503 });
 
-  const wallet = createWalletClient({ account: privateKeyToAccount(key), chain: chainFor(CHAIN_ID, RPC_URL), transport: http(RPC_URL) });
+  // fees go out as ERC-20 transfers on the local chain and as native HTS transfers on Hedera
+  const payer = IS_LOCAL
+    ? evmPayer(createWalletClient({ account: privateKeyToAccount(key), chain: chainFor(CHAIN_ID, RPC_URL), transport: http(RPC_URL) }), pub())
+    : hederaPayer({ network: CHAIN_ID === 295 ? 'mainnet' : 'testnet', key, mirror: process.env.HEDERA_MIRROR_URL ?? 'https://testnet.mirrornode.hedera.com' });
   try {
     const makers = await discoverMakers(pub(), d.perp, ns);
     const { quotes, failures } = await buyQuotes({
@@ -28,7 +32,7 @@ export async function POST(req: Request) {
       market: body.market,
       size: BigInt(body.size),
       taker: body.taker,
-      payer: evmPayer(wallet, pub()),
+      payer,
       maxFee: usdc(0.1),
     });
     const out: QuoteDTO[] = quotes.map((q) => ({ maker: q.maker, quote: quoteToJson(q.quote), signature: q.signature, fee: q.fee.toString(), feeTx: q.feeTx }));

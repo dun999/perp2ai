@@ -6,7 +6,6 @@
 import { getAddress, isAddress, type Hex } from 'viem';
 import {
   DEMO_MAKERS,
-  PaymentVerifier,
   WAD,
   growthPerDay,
   indexHistory,
@@ -22,7 +21,7 @@ import {
   type Quote,
   type QuoteResponse,
 } from '@perp2ai/core';
-import { argInt, chainNow, ctx, every } from './lib/ctx';
+import { argInt, chainNow, ctx, every, pace, paymentTimeout, verifierFor, TOKEN_NAME } from './lib/ctx';
 import { json, serve, x402 } from './lib/http';
 
 const demo = DEMO_MAKERS[argInt('MAKER', 0)];
@@ -32,7 +31,7 @@ const spreadBps = argInt('SPREAD_BPS', demo.spreadBps);
 const fee = usdc(Number(process.env.QUOTE_FEE ?? demo.quoteFee));
 const c = ctx({ name, keyIndex: demo.index, keyEnv: 'MAKER_KEY' });
 const me = c.wallet.account.address;
-const verifier = new PaymentVerifier(c.pub);
+const verifier = verifierFor(c);
 // the local chain runs an hour every few seconds, so quotes there live for hours of chain time
 const ttl = argInt('QUOTE_TTL', c.mode === 'local' ? 6 * 3600 : 180);
 const BPS = 10_000n;
@@ -109,7 +108,7 @@ serve(port, async (req) => {
 
   const gate = await x402(
     req,
-    requirements({ price: fee, payTo: me, asset: c.dep.usdc, network: c.network, timeoutSec: c.mode === 'local' ? 4 * 3600 : 300, resource: url.toString(), description: `${name}: firm quote on ${marketName}` }),
+    requirements({ price: fee, payTo: me, asset: c.dep.usdc, network: c.network, timeoutSec: paymentTimeout(c), resource: process.env.PUBLIC_URL ? `${process.env.PUBLIC_URL.replace(/\/$/, '')}/quote${url.search}` : url.toString(), description: `${name}: firm quote on ${marketName}`, tokenName: TOKEN_NAME }),
     verifier,
   );
   if (!gate.paid) return gate.response;
@@ -132,4 +131,4 @@ serve(port, async (req) => {
 
 await ensureRegistered();
 c.log(`${name} quoting on :${port}, spread ${spreadBps / 100}%, ${Number(fee) / 1e6} USDC per quote`);
-await every(5000, ensureCollateral);
+await every(pace(5000, 120_000), ensureCollateral);

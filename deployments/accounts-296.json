@@ -1,0 +1,156 @@
+{
+  "chainId": 296,
+  "accounts": {
+    "deployer": {
+      "address": "0x9107D575046d82Ff70f50F4e568dE18830E84C1A",
+      "id": "0.0.11752646"
+    },
+    "relayer": {
+      "address": "0xA333cF99e83f01Cd762CCC0Aa07aaC083b0aC975",
+      "id": "0.0.11752647"
+    },
+    "indexer-0": {
+      "address": "0x9fa575186c2587E086E6c43A5860DC8F01cBC830",
+      "id": "0.0.11752649"
+    },
+    "indexer-1": {
+      "address": "0x4C92175a5233Fd6481e7BcFAD5aa9fc8Dc26A056",
+      "id": "0.0.11752653"
+    },
+    "indexer-2": {
+      "address": "0x615A3fA503937E278d3b796927529F1E9a767cF6",
+      "id": "0.0.11752654"
+    },
+    "liquidator": {
+      "address": "0xC329726EE0E366b03a71b327091f3de4Dae983a7",
+      "id": "0.0.11752656"
+    },
+    "maker-0": {
+      "address": "0xDc98707482BE1a868d5AF8Ee06CDb771041dafCE",
+      "id": "0.0.11752657"
+    },
+    "maker-1": {
+      "address": "0x487A7Ede5040Fd714df49c6c176AB52bB17F304d",
+      "id": "0.0.11752658"
+    },
+    "trader-0": {
+      "address": "0xa956cE5Cf057A90D3f1262a7dC4942830a4d54a8",
+      "id": "0.0.11752660"
+    },
+    "trader-1": {
+      "address": "0x35776b2B7e2DC3eD1Df06C6013f2604Bf2551517",
+      "id": "0.0.11752662"
+    },
+    "exchange": {
+      "address": "0x512F162E0b9437B7F30ff176D2ba66A49d82a7aA",
+      "id": "0.0.11752663"
+    },
+    "quote-buyer": {
+      "address": "0x69d7CDA778de0f20F22aDd036D9e4b11A6845c06",
+      "id": "0.0.11752665"
+    },
+    "faucet": {
+      "address": "0x8D450C29015d14BAa43eA6D03437FCe3EB45Dc30",
+      "id": "0.0.11752667"
+    },
+    "owner-0": {
+      "address": "0xFa56D1D1B458616639FE2d07C9a84c3aD6D53539",
+      "id": "0.0.11752671"
+    },
+    "agent-0": {
+      "address": "0x4EA1A431cAE42416d551eFBc7b62a97D796662e9",
+      "id": "0.0.11752673"
+    },
+    "owner-1": {
+      "address": "0xB24131d5559d1A575e58531a2795aebDB636D0Ac",
+      "id": "0.0.11752674"
+    },
+    "agent-1": {
+      "address": "0x97354fC9202178d8d67217835990c136942eA406",
+      "id": "0.0.11752675"
+    },
+    "owner-2": {
+      "address": "0x9c8045F4023F6F1bEa3b11078e706ba4528871A9",
+      "id": "0.0.11752677"
+    },
+    "agent-2": {
+      "address": "0x36e619bd67BDaEF943B1843c092CbAD821A25C69",
+      "id": "0.0.11752678"
+    },
+    "owner-3": {
+      "address": "0x2d6d0340556909a4fca9F233C62f44B9AaF47BEA",
+      "id": "0.0.11752680"
+    },
+    "agent-3": {
+      "address": "0x3C8dEFF7F33773649F4A7A4e3fE730E9F52E549A",
+      "id": "0.0.11752681"
+    },
+    "payer-0": {
+      "address": "0xe8149a30c83733C7adDAFC439ae59E42Dc6918c5",
+      "id": "0.0.11752683"
+    },
+    "payer-1": {
+      "address": "0x232eC4Ba5A08757A00B03eC9416E39c3282DbFC9",
+      "id": "0.0.11752685"
+    },
+    "payer-2": {
+      "address": "0x6B4c9a895db56fdc380914B5FF3adca134748986",
+      "id": "0.0.11752687"
+    },
+    "payer-3": {
+      "address": "0x3Ae163023AD240FCA45443F5b9b6b4FD9ec0DeDD",
+      "id": "0.0.11752689"
+    },
+    "payer-4": {
+      "address": "0x6170c6A7f9FE63B740d9A05e3D8Ea4a7Fd479A6f",
+      "id": "0.0.11752692"
+    },
+    "payer-5": {
+      "address": "0xD65282bC2f057334Bc1Fc33a1b6B66F07Ba7B8CC",
+      "id": "0.0.11752694"
+    },
+    "payer-6": {
+      "address": "0xB9605F1b841cAfBf1b79052114686EdEc66B54b0",
+      "id": "0.0.11752696"
+    },
+    "payer-7": {
+      "address": "0xFF21EDC67CCAae71d89c70066521C137F5A1b62D",
+      "id": "0.0.11752741"
+    },
+    "payer-8": {
+      "address": "0x4e854468Ba26e8ee01e334E294Ff83C723E581C9",
+      "id": "0.0.11752742"
+    },
+    "payer-9": {
+      "address": "0xF3E51a4CCc1FD091b7B16cf31717a969311ae48C",
+      "id": "0.0.11752744"
+    },
+    "payer-10": {
+      "address": "0x7272500a401a186589611589486A1A0348b974B7",
+      "id": "0.0.11752745"
+    },
+    "payer-11": {
+      "address": "0x99d9a2a822DB22611Ed1b6392c6573F130b14231",
+      "id": "0.0.11752746"
+    },
+    "sybil-0": {
+      "address": "0x0Bd2037d022a1CC8F6EFcBFBAbAe944f5dC7b667",
+      "id": "0.0.11752748"
+    },
+    "sybil-1": {
+      "address": "0xfd6d080e3336a662671455E1Ce7570318D5e181c",
+      "id": "0.0.11752751"
+    },
+    "x402": {
+      "address": "0xDeAf7D8c5b4caD0bdf3271da57F9863e3498d1bc",
+      "id": "0.0.11752949"
+    }
+  },
+  "token": {
+    "id": "0.0.11752644",
+    "address": "0x0000000000000000000000000000000000b354c4",
+    "name": "Perp2AI test USDC",
+    "symbol": "tUSDC"
+  },
+  "topic": "0.0.11752645"
+}

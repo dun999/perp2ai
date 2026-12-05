@@ -3,12 +3,12 @@
  * market solvent. The HIP-1215 scheduled health check is the backstop if this bot is offline.
  */
 import { ROLES, fmtUsd, perpMarketAbi, shortAddr } from '@perp2ai/core';
-import { ctx, every } from './lib/ctx';
+import { ctx, every, pace } from './lib/ctx';
 
 const c = ctx({ name: 'liquidator', keyIndex: ROLES.liquidator, keyEnv: 'LIQUIDATOR_KEY' });
 
 c.log(`liquidator ${c.wallet.account.address} watching all markets`);
-await every(2000, async () => {
+await every(pace(2000, 60_000), async () => {
   const markets = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarkets' });
   for (const m of markets) {
     const traders = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'traders', args: [m.id] });
