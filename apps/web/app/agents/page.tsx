@@ -1,10 +1,10 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { TermBar } from '@/components/terminal/TermBar';
+import { Nav } from '@/components/Nav';
 import { RegisterName } from '@/components/agents/RegisterName';
 import { AgentDirectory } from '@/components/agents/AgentDirectory';
 import { namesConfig } from '@/lib/agents';
-import { CHAIN_ID, deployment } from '@/lib/server';
+
 import a from '@/components/agents/agents.module.css';
 
 export const dynamic = 'force-dynamic';
@@ -32,13 +32,12 @@ export default async function AgentsPage() {
   const proto = h.get('x-forwarded-proto') ?? (/^(localhost|127\.)/.test(host) ? 'http' : 'https');
   const origin = `${proto}://${host}`;
   const n = namesConfig();
-  const live = !!deployment();
   const info = n ? { parent: n.parent, registrar: n.registrar, chainId: n.chainId, gasless: !!n.relayerKey } : null;
   const parent = info?.parent ?? 'perp2ai.eth';
 
   return (
     <div className={a.page}>
-      <TermBar current="agents" live={live} chainId={CHAIN_ID} />
+      <Nav current="agents" />
       <main className={a.main}>
         <section className={a.head}>
           <h1>Built for agents</h1>
@@ -57,12 +56,12 @@ export default async function AgentsPage() {
                 <dd>{info.registrar}</dd>
               </div>
               <div>
-                <dt>Chain</dt>
-                <dd>{info.chainId}</dd>
+                <dt>Network</dt>
+                <dd>{info.chainId === 11155111 ? 'Ethereum Sepolia' : info.chainId === 1 ? 'Ethereum' : `Chain ${info.chainId}`}</dd>
               </div>
               <div>
-                <dt>Gas</dt>
-                <dd>{info.gasless ? 'paid by relayer' : 'paid by agent'}</dd>
+                <dt>Cost to register</dt>
+                <dd>{info.gasless ? 'Free, Perp2AI pays the gas' : 'Your own gas'}</dd>
               </div>
             </dl>
           )}

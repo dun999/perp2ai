@@ -246,6 +246,12 @@ h3 {
   color: var(--on-dark);
 }
 
+/* full-width menu over the full-screen markets terminal */
+.app-nav.wide .shell {
+  width: 100%;
+  padding-inline: 20px;
+}
+
 .nav-inner {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);

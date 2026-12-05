@@ -1,5 +1,6 @@
+/* Agents and API page, in the site's cream theme: white panels on cream, no rules. */
 .page {
-  composes: dark from '../terminal/term.module.css';
+  composes: theme from '../terminal/term.module.css';
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -8,10 +9,10 @@
 .main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 36px;
-  width: min(1240px, calc(100% - 32px));
+  gap: 32px;
+  width: min(1120px, calc(100% - 2 * clamp(22px, 5.2vw, 80px)));
   margin: 0 auto;
-  padding: 44px 0 96px;
+  padding: 48px 0 96px;
 }
 .head {
   display: grid;
@@ -30,18 +31,16 @@
 .facts {
   display: flex;
   flex-wrap: wrap;
+  gap: 12px 40px;
   margin-top: 8px;
-  border: 1px solid var(--line);
 }
 .facts div {
   display: grid;
   gap: 2px;
-  padding: 10px 16px;
-  border-right: 1px solid var(--line);
 }
 .facts dt {
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
 }
 .facts dd {
   font: 13px var(--mono);
@@ -50,14 +49,13 @@
 .cols {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  gap: 1px;
-  border: 1px solid var(--line);
-  background: var(--line);
+  gap: 12px;
 }
 .cols > section {
   min-width: 0;
-  padding: 22px;
-  background: var(--bg);
+  padding: 24px;
+  border-radius: 6px;
+  background: var(--panel);
 }
 .h2 {
   margin-bottom: 4px;
@@ -79,28 +77,27 @@
 }
 .field label {
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: 13px;
 }
 .field label small {
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
 }
 .nameInput {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  border: 1px solid var(--line-2);
-  border-radius: 2px;
-  background: var(--bg-2);
+  border-radius: 4px;
+  background: var(--panel-2);
 }
 .nameInput:focus-within,
 .input:focus {
-  outline: 1px solid var(--cyan);
+  outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
 .nameInput input {
   min-width: 0;
-  height: 42px;
+  height: 44px;
   padding: 0 0 0 12px;
   border: 0;
   outline: 0;
@@ -114,11 +111,11 @@
 }
 .input {
   width: 100%;
-  height: 38px;
-  padding: 0 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 2px;
-  background: var(--bg-2);
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--panel-2);
   font: 13px var(--mono);
 }
 .avail {
@@ -142,14 +139,14 @@
 .btn {
   height: 40px;
   padding: 0 16px;
-  border-radius: 2px;
-  background: var(--lime);
-  color: #000;
+  border-radius: var(--r);
+  background: var(--ink);
+  color: var(--bg);
   font-size: 14px;
   font-weight: 500;
 }
 .btn:hover {
-  background: #e4ff5a;
+  background: var(--purple-deep);
 }
 .btn:disabled {
   background: var(--bg-3);
@@ -157,20 +154,20 @@
   cursor: not-allowed;
 }
 .btn.quiet {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--line-2);
+  background: var(--panel-2);
   color: var(--ink);
 }
 .btn.quiet:hover {
-  background: var(--bg-2);
+  background: var(--panel-3);
 }
 .wallet {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 9px 12px;
-  border: 1px solid var(--line);
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: var(--panel-2);
   font: 12px var(--mono);
 }
 .wallet button {
@@ -184,13 +181,13 @@
   display: grid;
   gap: 4px;
   padding: 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border-radius: 4px;
+  background: var(--panel-2);
   font: 12px/1.6 var(--mono);
   overflow-wrap: anywhere;
 }
 .log a {
-  color: var(--cyan);
+  color: var(--accent);
 }
 .help {
   color: var(--ink-3);
@@ -200,22 +197,21 @@
 /* api reference */
 .eps {
   display: grid;
-  margin-bottom: 22px;
-  border-top: 1px solid var(--line);
+  gap: 2px;
+  margin-bottom: 24px;
 }
 .ep {
   display: grid;
   grid-template-columns: 46px minmax(0, 1fr);
   gap: 2px 10px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
 }
 .ep b {
-  font: 500 11px/20px var(--mono);
-  color: var(--cyan);
+  font: 600 11px/20px var(--mono);
+  color: var(--accent);
 }
 .ep b.post {
-  color: var(--lime);
+  color: var(--up);
 }
 .ep code {
   font: 13px/20px var(--mono);
@@ -231,19 +227,15 @@
 }
 .h3 {
   margin: 4px 0 10px;
-  color: var(--ink-3);
-  font-size: 11px;
-  font-weight: 500;
-  font-stretch: 100%;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 14px;
+  font-weight: 600;
 }
 .pre {
   margin-bottom: 18px;
   padding: 14px;
   overflow-x: auto;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border-radius: 4px;
+  background: var(--panel-2);
   font: 12px/1.65 var(--mono);
   white-space: pre;
 }
@@ -258,50 +250,54 @@
   font: 12px var(--mono);
 }
 .links a {
-  color: var(--cyan);
+  color: var(--accent);
 }
 
 /* directory */
 .dir {
   min-width: 0;
-  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
 }
 .dirHead {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
+  padding: 20px 24px 8px;
 }
 .dirHead h2 {
   font-size: 20px;
 }
 .scroll {
   overflow-x: auto;
+  padding-bottom: 12px;
 }
 .tbl {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: 13px;
 }
 .tbl th {
-  padding: 8px 16px;
-  border-bottom: 1px solid var(--line);
+  height: 32px;
+  padding: 0 24px;
   color: var(--ink-3);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   text-align: left;
   white-space: nowrap;
 }
 .tbl td {
-  padding: 8px 16px;
-  border-bottom: 1px solid #111;
+  height: 32px;
+  padding: 0 24px;
   font-family: var(--mono);
   white-space: nowrap;
 }
+.tbl tbody tr:hover {
+  background: var(--panel-2);
+}
 .tbl td a {
-  color: var(--cyan);
+  color: var(--accent);
 }
 .tbl .r {
   text-align: right;
@@ -316,9 +312,5 @@
   }
   .cols > section {
     padding: 18px 16px;
-  }
-  .facts div {
-    flex: 1 1 50%;
-    border-bottom: 1px solid var(--line);
   }
 }

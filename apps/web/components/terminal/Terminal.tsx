@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Nav } from '../Nav';
 import { RevenueChart } from '../RevenueChart';
 import { TradePanel } from '../TradePanel';
 import { pct, usd, usdCompact } from '@/lib/fmt';
@@ -9,7 +10,6 @@ import type { DetailPayload, MakerDTO, MarketDTO, MarketsPayload, PaymentsDTO, R
 import { AgentPicker, type PickerRow } from './AgentPicker';
 import { AgentPanel, PaymentsPanel, TradesPanel, type AgentProfile } from './Panels';
 import { RevenueBars } from './RevenueBars';
-import { TermBar } from './TermBar';
 import s from './term.module.css';
 
 interface AgentRow {
@@ -156,7 +156,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
 
   return (
     <div className={s.term}>
-      <TermBar current="markets" live={!demo} chainId={data.chainId} />
+      <Nav current="markets" wide />
 
       <section className={s.marketBar} aria-label="Selected agent">
         <AgentPicker current={selected} rows={rows} onPick={select} />
