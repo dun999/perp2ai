@@ -1,0 +1,81 @@
+.sequence {
+  --stage-height: max(510px, calc(100svh - var(--nav-height)));
+  position: relative;
+}
+
+.stage {
+  position: relative;
+  min-height: var(--stage-height);
+  overflow: clip;
+  background: var(--hero-paper);
+}
+
+.copy {
+  position: relative;
+  z-index: 2;
+  padding: clamp(47px, 8.1svh, 80px) var(--pad) 0;
+  text-align: center;
+}
+
+.copy > h1,
+.copy > p {
+  --exit: var(--title-exit, 0);
+}
+
+.copy > a {
+  --exit: var(--actions-exit, 0);
+}
+
+.copy > * {
+  opacity: calc(1 - var(--exit, 0));
+  transform: translateY(calc(-24px * var(--exit, 0)));
+}
+
+.art {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.anchor {
+  scroll-margin-top: var(--nav-height);
+}
+
+.sequence[data-animated] {
+  display: grid;
+  height: var(--sequence-height);
+}
+
+.sequence[data-animated] .stage,
+.sequence[data-animated] .chapter {
+  position: sticky;
+  top: var(--nav-height);
+  grid-area: 1 / 1;
+  align-self: start;
+}
+
+.sequence[data-animated] .stage {
+  z-index: 2;
+  background: transparent;
+  pointer-events: none;
+}
+
+.sequence[data-animated] .copy {
+  pointer-events: auto;
+}
+
+.sequence[data-animated] .chapter {
+  display: grid;
+  align-items: center;
+  min-height: var(--stage-height);
+  background: var(--bg);
+}
+
+.sequence[data-animated] .anchor {
+  position: absolute;
+  inset-block-start: var(--distance);
+}

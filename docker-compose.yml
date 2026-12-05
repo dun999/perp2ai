@@ -1,0 +1,73 @@
+# Perp2AI on Hedera testnet with names on Sepolia ENS. Everything reads .env (see .env.example).
+#   docker compose up -d --build           web + agents
+#   docker compose --profile https up -d   adds Caddy with automatic HTTPS for $DOMAIN
+name: perp2ai
+
+x-agent: &agent
+  build: { context: ., target: agents }
+  image: perp2ai-agents
+  env_file: .env
+  restart: unless-stopped
+  volumes:
+    - ./deployments:/app/deployments:ro
+
+services:
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        NEXT_PUBLIC_CHAIN_ID: ${NEXT_PUBLIC_CHAIN_ID:-296}
+        NEXT_PUBLIC_RPC_URL: ${NEXT_PUBLIC_RPC_URL:-https://testnet.hashio.io/api}
+    image: perp2ai-web
+    env_file: .env
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    volumes:
+      - ./deployments:/app/deployments:ro
+
+  # three independent indexers; the oracle takes the median once QUORUM of them agree
+  indexer-0:
+    <<: *agent
+    command: ["indexer"]
+    environment: { INDEXER: "0", INDEXER_KEY: "${INDEXER_KEY_0}" }
+  indexer-1:
+    <<: *agent
+    command: ["indexer"]
+    environment: { INDEXER: "1", INDEXER_KEY: "${INDEXER_KEY_1}" }
+  indexer-2:
+    <<: *agent
+    command: ["indexer"]
+    environment: { INDEXER: "2", INDEXER_KEY: "${INDEXER_KEY_2}" }
+
+  relayer:
+    <<: *agent
+    command: ["relayer"]
+
+  maker-0:
+    <<: *agent
+    command: ["maker"]
+    environment: { MAKER: "0", MAKER_PORT: "4201", MAKER_KEY: "${MAKER_KEY_0}", MAKER_NAME: "${MAKER_NAME_0}" }
+  maker-1:
+    <<: *agent
+    command: ["maker"]
+    environment: { MAKER: "1", MAKER_PORT: "4202", MAKER_KEY: "${MAKER_KEY_1}", MAKER_NAME: "${MAKER_NAME_1}" }
+
+  liquidator:
+    <<: *agent
+    command: ["liquidator"]
+
+  caddy:
+    image: caddy:2.10
+    profiles: ["https"]
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [web, maker-0, maker-1]
+
+volumes:
+  caddy-data: {}

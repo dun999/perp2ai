@@ -1,0 +1,11 @@
+**/node_modules
+**/.next
+**/out
+contracts
+.git
+.env
+.env.*
+!.env.example
+*.log
+.local
+deployments/31337.json

@@ -1,0 +1,32 @@
+{
+  "name": "@perp2ai/agents",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "hcs": "tsx src/hcs-local.ts",
+    "seed": "tsx src/seed.ts",
+    "clock": "tsx src/clock.ts",
+    "underlying": "tsx src/underlying.ts",
+    "payers": "tsx src/payers.ts",
+    "indexer": "tsx src/indexer.ts",
+    "relayer": "tsx src/relayer.ts",
+    "maker": "tsx src/market-maker.ts",
+    "trader": "tsx src/trader.ts",
+    "liquidator": "tsx src/liquidator.ts",
+    "hedger": "tsx src/hedger.ts",
+    "stack": "tsx src/local-up.ts",
+    "hedera:topic": "tsx src/hedera-topic.ts"
+  },
+  "dependencies": {
+    "@perp2ai/core": "workspace:*",
+    "viem": "2.58.10",
+    "@hashgraph/sdk": "2.81.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3"
+  }
+}

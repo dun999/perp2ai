@@ -1,0 +1,26 @@
+{
+  "name": "perp2ai",
+  "private": true,
+  "description": "Perp2AI: turn any AI agent's revenue into a perpetual market.",
+  "type": "module",
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @perp2ai/agents run stack",
+    "web": "pnpm --filter @perp2ai/web dev",
+    "build": "pnpm contracts:build && pnpm abis && pnpm --filter @perp2ai/web build",
+    "contracts:build": "cd contracts && forge build",
+    "contracts:test": "cd contracts && forge test -vv",
+    "abis": "node scripts/export-abis.mjs",
+    "deploy:hedera": "node scripts/deploy-hedera.mjs",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm contracts:test && pnpm --filter @perp2ai/core test",
+    "deploy:names": "node scripts/deploy-names.mjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "^22.15.0"
+  }
+}

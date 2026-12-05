@@ -1,0 +1,72 @@
+.footer {
+  margin-top: auto;
+  overflow: clip;
+  background: var(--black);
+  color: var(--on-dark);
+}
+.inner {
+  width: min(1120px, calc(100% - 2 * clamp(22px, 5.2vw, 80px)));
+  margin-inline: auto;
+}
+.invitation {
+  position: relative;
+  isolation: isolate;
+  padding-block: clamp(64px, 7vw, 104px);
+}
+.invitation h2 {
+  font-size: clamp(42px, 5.5vw, 78px);
+  font-weight: 680;
+  font-stretch: 112%;
+  line-height: .98;
+  letter-spacing: -.055em;
+}
+.invitation p {
+  max-width: 37ch;
+  color: var(--on-dark-2);
+  line-height: 1.55;
+  margin-block: 20px 24px;
+}
+.cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 24px;
+  min-height: 44px;
+  border-radius: 5px;
+  padding: 0 18px;
+  color: var(--black);
+  background: var(--lime);
+  font-weight: 550;
+  font-size: 14px;
+}
+.cta:hover { background: var(--on-dark); }
+.engraving {
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(-1 * max(5.2vw, (100vw - 1120px) / 2)) 0 44%;
+  /* The fold plate is used as a mask so the footer can draw it in the wordmark's green. */
+  background: var(--green);
+  opacity: .75;
+  mask: url('/plates/fold.svg') center / cover no-repeat, linear-gradient(to right, transparent, black 22%);
+  mask-composite: intersect;
+}
+.base {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 32px;
+  padding-block: 38px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+}
+.base nav { display: flex; flex-wrap: wrap; gap: 10px 22px; }
+.base nav a { font-size: 14px; padding-block: 8px; }
+.base nav a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.base nav a:hover { color: var(--cyan); }
+.base p { color: var(--on-dark-2); font-size: 12px; line-height: 1.55; }
+@media (max-width: 700px) {
+  .base { align-items: start; flex-direction: column; gap: 16px; }
+  .engraving { inset: auto -30vw 0 30%; height: 100px; }
+  .invitation { padding-bottom: 106px; }
+}

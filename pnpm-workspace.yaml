@@ -1,0 +1,10 @@
+packages:
+  - packages/*
+  - agents
+  - apps/*
+allowBuilds:
+  esbuild: true
+  sharp: true
+  protobufjs: false
+minimumReleaseAgeExclude:
+  - viem@2.58.10

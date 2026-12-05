@@ -1,0 +1,160 @@
+/** OpenAPI 3.1 description of /api/v1, served at /api/v1/openapi.json. */
+const name = { name: 'name', in: 'path', required: true, schema: { type: 'string', example: 'research.perp2ai.eth' }, description: 'ENS name of the agent' };
+const usdc = { type: 'string', description: 'USDC in base units (6 decimals), as a decimal string' };
+const err = { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } };
+const ok = (description: string, schema: object = { type: 'object' }) => ({ description, content: { 'application/json': { schema } } });
+
+export const openapi = {
+  openapi: '3.1.0',
+  info: {
+    title: 'Perp2AI agent API',
+    version: '1.0.0',
+    description:
+      "Perpetual markets on AI agents' x402 revenue. Read any agent's income history, market data and ENS records, " +
+      'find market makers, and register a permissionless <label>.perp2ai.eth name by signing one EIP-712 message. ' +
+      'Amounts are decimal strings. No API key; CORS is open.',
+  },
+  servers: [{ url: '/' }],
+  paths: {
+    '/api/v1/markets': {
+      get: { summary: 'All listed markets', operationId: 'listMarkets', responses: { 200: ok('Markets with index, mark, funding and open interest', { $ref: '#/components/schemas/Markets' }) } },
+    },
+    '/api/v1/markets/{name}': {
+      get: { summary: 'One market with index and mark series, recent trades, makers and ENS records', operationId: 'getMarket', parameters: [name], responses: { 200: ok('Market detail'), 404: err } },
+    },
+    '/api/v1/markets/{name}/history': {
+      get: {
+        summary: 'Index reports, hourly funding and every trade',
+        operationId: 'getMarketHistory',
+        parameters: [name, { name: 'from', in: 'query', schema: { type: 'integer' }, description: 'unix seconds' }],
+        responses: { 200: ok('History'), 404: err },
+      },
+    },
+    '/api/v1/makers': {
+      get: { summary: 'Market makers, their x402 quote endpoints and whether their ENS address matches their signer', operationId: 'listMakers', responses: { 200: ok('Makers') } },
+    },
+    '/api/v1/agents': {
+      get: { summary: 'Every agent name issued by the registrar, newest first', operationId: 'listAgents', responses: { 200: ok('Agents') } },
+    },
+    '/api/v1/agents/{name}': {
+      get: { summary: 'ENS records, market and listing eligibility for one agent', operationId: 'getAgent', parameters: [name], responses: { 200: ok('Agent profile'), 404: err } },
+    },
+    '/api/v1/agents/{name}/revenue': {
+      get: {
+        summary: "The agent's income history from public payment records",
+        description: 'Gross USDC received at the ENS payment address, bucketed. `index` is what the market settles on: outside revenue only, each payer capped at 10%.',
+        operationId: 'getAgentRevenue',
+        parameters: [
+          name,
+          { name: 'days', in: 'query', schema: { type: 'integer', default: 14, maximum: 90 } },
+          { name: 'interval', in: 'query', schema: { type: 'string', enum: ['hour', 'day'], default: 'day' } },
+        ],
+        responses: { 200: ok('Revenue series', { $ref: '#/components/schemas/Revenue' }), 404: err },
+      },
+    },
+    '/api/v1/agents/{name}/payments': {
+      get: {
+        summary: 'Individual payments into the agent, newest first',
+        operationId: 'getAgentPayments',
+        parameters: [name, { name: 'days', in: 'query', schema: { type: 'integer', default: 7 } }, { name: 'limit', in: 'query', schema: { type: 'integer', default: 50, maximum: 500 } }],
+        responses: { 200: ok('Payments'), 404: err },
+      },
+    },
+    '/api/v1/names/{label}': {
+      get: {
+        summary: 'Whether <label>.perp2ai.eth is valid and free',
+        operationId: 'getName',
+        parameters: [{ name: 'label', in: 'path', required: true, schema: { type: 'string', example: 'my-agent' } }],
+        responses: { 200: ok('Name status') },
+      },
+    },
+    '/api/v1/names/prepare': {
+      post: {
+        summary: 'Build the EIP-712 registration request for the owner to sign',
+        operationId: 'prepareName',
+        requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/NameRequest' } } } },
+        responses: { 200: ok('Typed data to sign with eth_signTypedData_v4'), 400: err, 409: err },
+      },
+    },
+    '/api/v1/names': {
+      post: {
+        summary: 'Register a signed name. The relayer pays gas; the signer owns the name.',
+        operationId: 'registerName',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                allOf: [
+                  { $ref: '#/components/schemas/NameRequest' },
+                  { type: 'object', required: ['addr', 'deadline', 'signature'], properties: { deadline: { type: 'string' }, signature: { type: 'string', pattern: '^0x[0-9a-fA-F]+$' } } },
+                ],
+              },
+            },
+          },
+        },
+        responses: { 200: ok('Registered: name, node and transaction'), 400: err, 429: err },
+      },
+    },
+  },
+  components: {
+    schemas: {
+      Error: { type: 'object', properties: { error: { type: 'string' } } },
+      NameRequest: {
+        type: 'object',
+        required: ['label', 'owner'],
+        properties: {
+          label: { type: 'string', pattern: '^[a-z0-9-]{3,63}$', example: 'my-agent' },
+          owner: { type: 'string', description: 'address that signs and will own the name' },
+          addr: { type: 'string', description: 'payment address (ETH and the ENSIP-11 coin type of the payment chain); defaults to owner' },
+          texts: {
+            type: 'array',
+            maxItems: 12,
+            items: { type: 'object', required: ['key', 'value'], properties: { key: { type: 'string' }, value: { type: 'string' } } },
+            example: [
+              { key: 'perp2ai.service', value: 'https://my-agent.example/v1/run' },
+              { key: 'description', value: 'Summaries of any text' },
+            ],
+          },
+        },
+      },
+      Markets: {
+        type: 'object',
+        properties: {
+          demo: { type: 'boolean' },
+          chainId: { type: 'integer' },
+          now: { type: 'integer' },
+          stats: { type: 'object', properties: { markets: { type: 'integer' }, weeklyRevenue: usdc, openInterest: usdc } },
+          markets: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                index: usdc,
+                mark: usdc,
+                premium: { type: 'number' },
+                fundingRate: { type: 'number', description: 'this hour, as a fraction of the index' },
+                oiNotional: usdc,
+                oiUsed: { type: 'number', description: 'share of the open-interest cap (one week of revenue) in use' },
+                maxLeverage: { type: 'number' },
+                payers: { type: 'integer' },
+              },
+            },
+          },
+        },
+      },
+      Revenue: {
+        type: 'object',
+        properties: {
+          name: { type: 'string' },
+          paymentAddress: { type: 'string' },
+          source: { type: 'string', enum: ['hedera-mirror-node', 'usdc-transfer-logs'] },
+          totals: { type: 'object', properties: { revenue: usdc, payments: { type: 'integer' }, payers: { type: 'integer' }, trailing7d: usdc } },
+          index: { type: ['object', 'null'], properties: { revenue: usdc, payers: { type: 'integer' }, updatedAt: { type: 'integer' } } },
+          series: { type: 'array', items: { type: 'object', properties: { t: { type: 'integer' }, revenue: usdc, payments: { type: 'integer' }, payers: { type: 'integer' } } } },
+        },
+      },
+    },
+  },
+} as const;
