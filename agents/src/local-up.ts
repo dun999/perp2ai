@@ -68,23 +68,31 @@ console.log('\nPerp2AI local stack\n');
 await once('build', 'forge', ['build'], {}, join(root, 'contracts'));
 await once('abis', 'node', ['scripts/export-abis.mjs']);
 
-start('anvil', 'anvil', ['--port', '8545', '--chain-id', '31337', '--silent', '--gas-limit', '100000000']);
+// A preallocated test genesis lets integration tests run the same stack without broadcasting deployments.
+const genesis = process.env.PERP2AI_LOCAL_GENESIS;
+const dep = join(root, 'deployments/31337.json');
+if (genesis && (!existsSync(genesis) || !existsSync(dep))) {
+  throw new Error('local genesis requires its matching deployments/31337.json');
+}
+start('anvil', 'anvil', ['--port', '8545', '--chain-id', '31337', '--silent', '--gas-limit', '100000000',
+  ...(genesis ? ['--init', genesis] : [])]);
 await waitFor(rpc, rpcPing);
 
-const dep = join(root, 'deployments/31337.json');
-if (existsSync(dep)) rmSync(dep);
-await once(
-  'deploy',
-  'forge',
-  ['script', 'script/Deploy.s.sol', '--rpc-url', rpc, '--broadcast', '--slow'],
-  {
-    PRIVATE_KEY: localKey(ROLES.deployer),
-    INDEXERS: ROLES.indexers.map((i) => localAccount(i).address).join(','),
-    QUORUM: '2',
-    DEPLOY_NAMES: 'true',
-  },
-  join(root, 'contracts'),
-);
+if (!genesis) {
+  if (existsSync(dep)) rmSync(dep);
+  await once(
+    'deploy',
+    'forge',
+    ['script', 'script/Deploy.s.sol', '--rpc-url', rpc, '--broadcast', '--slow'],
+    {
+      PRIVATE_KEY: localKey(ROLES.deployer),
+      INDEXERS: ROLES.indexers.map((i) => localAccount(i).address).join(','),
+      QUORUM: '2',
+      DEPLOY_NAMES: 'true',
+    },
+    join(root, 'contracts'),
+  );
+}
 
 agent('hcs', 'hcs-local.ts');
 await waitFor('http://127.0.0.1:5600/api/v1/topics/0.0.1/messages');

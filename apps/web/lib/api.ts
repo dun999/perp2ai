@@ -43,7 +43,12 @@ export function intParam(url: URL, key: string, fallback: number, min: number, m
 
 /** Full ENS names like research.perp2ai.eth, already normalised (lowercase a-z, 0-9, hyphens). */
 export function nameParam(raw: string): string {
-  const name = decodeURIComponent(raw).trim().toLowerCase();
+  let name: string;
+  try {
+    name = decodeURIComponent(raw).trim().toLowerCase();
+  } catch {
+    throw new ApiError(400, 'invalid ENS name encoding');
+  }
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*\.eth$/.test(name)) throw new ApiError(400, 'expected an ENS name like research.perp2ai.eth');
   return name;
 }
@@ -58,4 +63,10 @@ export function rateLimit(req: Request, key: string, max: number, windowSec: num
   if (recent.length >= max) throw new ApiError(429, `rate limited: ${max} per ${windowSec / 60} minutes`);
   recent.push(now);
   hits.set(id, recent);
+}
+
+export async function jsonObject(req: Request): Promise<Record<string, unknown>> {
+  const body: unknown = await req.json().catch(() => null);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'expected a JSON object');
+  return body as Record<string, unknown>;
 }

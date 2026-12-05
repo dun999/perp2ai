@@ -290,15 +290,15 @@ export async function fetchWithPayment(
   url: string,
   init: RequestInit,
   payer: Payer,
-  opts: { maxAmount: bigint },
+  opts: { maxAmount: bigint; asset?: Address },
 ): Promise<{ response: Response; paid?: Paid }> {
   const first = await fetch(url, init);
   if (first.status !== 402) return { response: first };
   const body = (await first.json()) as PaymentRequired;
-  const req = body.accepts?.find((a) => a.scheme === 'exact');
+  const req = body.accepts?.find((a) => a.scheme === 'exact' && (!opts.asset || getAddress(a.asset) === getAddress(opts.asset)));
   if (!req) throw new Error(`x402: no supported payment option at ${url}`);
   const amount = BigInt(req.maxAmountRequired);
-  if (amount > opts.maxAmount) throw new Error(`x402: ${url} asks ${amount}, above limit ${opts.maxAmount}`);
+  if (amount < 0n || amount > opts.maxAmount) throw new Error(`x402: ${url} asks ${amount}, above limit ${opts.maxAmount}`);
 
   const txHash = await payer.pay(req.payTo, req.asset, amount);
   const ref = txHash.startsWith('0x') ? { txHash: txHash as Hex } : { transactionId: txHash };

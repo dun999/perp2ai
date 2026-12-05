@@ -1,3 +1,4 @@
+import { tradingExample } from '@/lib/trading-docs';
 import { namesConfig } from '@/lib/agents';
 
 export const dynamic = 'force-dynamic';
@@ -33,7 +34,7 @@ With gas of your own, call AgentRegistrar.register(label, addr, texts) directly 
 
 ## Trade
 
-Quotes come from market-maker agents, not from Perp2AI. Read a maker's perp2ai.quote record, pay its x402 fee for a signed quote, and settle it with PerpMarket.trade(quote, signature). A market's open interest can never exceed one week of the agent's revenue.
+${tradingExample}
 
 ## Get listed
 

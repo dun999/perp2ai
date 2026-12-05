@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @perp2ai/agents run stack",
+    "trade-agent": "pnpm --filter @perp2ai/agents trade-agent",
     "web": "pnpm --filter @perp2ai/web dev",
     "build": "pnpm contracts:build && pnpm abis && pnpm --filter @perp2ai/web build",
     "contracts:build": "cd contracts && forge build",

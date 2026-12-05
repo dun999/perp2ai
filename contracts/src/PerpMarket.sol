@@ -73,6 +73,11 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         int256 fundingSnap;
     }
 
+    struct Trigger {
+        uint256 takeProfit;
+        uint256 stopLoss;
+    }
+
     struct Params {
         uint16 takerFeeBps; // to the insurance fund
         uint16 liqFeeBps; // half to the liquidator, half to the insurance fund
@@ -126,6 +131,7 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     mapping(bytes32 => Market) internal _markets;
     bytes32[] internal _marketIds;
     mapping(bytes32 => mapping(address => Account)) internal _accounts;
+    mapping(bytes32 => mapping(address => Trigger)) internal _triggers;
     mapping(bytes32 => address[]) internal _traders;
     mapping(bytes32 => mapping(address => bool)) internal _known;
     mapping(bytes32 => uint256) public healthCursor;
@@ -154,6 +160,8 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         uint256 fee,
         uint256 mark
     );
+    event TriggerSet(bytes32 indexed market, address indexed account, uint256 takeProfit, uint256 stopLoss);
+    event TriggerExecuted(bytes32 indexed market, address indexed account, address indexed keeper, bool takeProfit, uint256 price);
     event FundingAccrued(bytes32 indexed market, uint64 hour, int256 premium, int256 cumFunding);
     event Liquidated(bytes32 indexed market, address indexed account, address indexed keeper, int256 size, uint256 price, uint256 fee);
     event BadDebt(bytes32 indexed market, address indexed account, uint256 amount);
@@ -173,6 +181,8 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     error BadSignature();
     error PriceOutOfBand();
     error ZeroSize();
+    error TriggerNotHit();
+    error FullCloseRequired();
     error OpenInterestCap();
     error InsiderMustBeShort();
     error InsufficientMargin(address account);
@@ -285,11 +295,37 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
 
     /// @notice Settle a signed quote. The taker bought it from the maker over x402.
     function trade(Quote calldata q, bytes calldata sig) external nonReentrant {
-        Market storage m = _listed(q.market);
-        if (block.timestamp > q.expiry) revert QuoteExpired();
         if (q.taker != msg.sender) revert WrongTaker();
+        _settle(_listed(q.market), q, sig);
+    }
+
+    function setTrigger(bytes32 id, uint256 takeProfit, uint256 stopLoss) external {
+        _listed(id);
+        if ((takeProfit != 0 || stopLoss != 0) && _accounts[id][msg.sender].size == 0) revert ZeroSize();
+        _triggers[id][msg.sender] = Trigger(takeProfit, stopLoss);
+        emit TriggerSet(id, msg.sender, takeProfit, stopLoss);
+    }
+
+    function getTrigger(bytes32 id, address who) external view returns (Trigger memory) {
+        return _triggers[id][who];
+    }
+
+    function executeTrigger(Quote calldata q, bytes calldata sig) external nonReentrant {
+        Market storage m = _listed(q.market);
+        int256 size = _accounts[q.market][q.taker].size;
+        if (size == 0 || q.size != -size) revert FullCloseRequired();
+        Trigger memory t = _triggers[q.market][q.taker];
+        bool tp = t.takeProfit != 0 && (size > 0 ? m.mark >= t.takeProfit : m.mark <= t.takeProfit);
+        bool sl = t.stopLoss != 0 && (size > 0 ? m.mark <= t.stopLoss : m.mark >= t.stopLoss);
+        if (!tp && !sl) revert TriggerNotHit();
+        _settle(m, q, sig);
+        emit TriggerExecuted(q.market, q.taker, msg.sender, tp, q.price);
+    }
+
+    function _settle(Market storage m, Quote calldata q, bytes calldata sig) internal {
+        if (block.timestamp > q.expiry) revert QuoteExpired();
         if (q.size == 0) revert ZeroSize();
-        if (bytes(makerName[q.maker]).length == 0 || q.maker == msg.sender) revert UnknownMaker();
+        if (bytes(makerName[q.maker]).length == 0 || q.maker == q.taker) revert UnknownMaker();
         if (nonceUsed[q.maker][q.nonce]) revert NonceUsed();
         nonceUsed[q.maker][q.nonce] = true;
         if (ECDSA.recover(quoteDigest(q), sig) != q.maker) revert BadSignature();
@@ -441,13 +477,7 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         Market storage m = _markets[id];
         Account memory a = _accounts[id][who];
         uint256 idx = oracle.getIndex(id).revenue;
-        // include funding not yet accrued or settled
-        int256 cum = m.cumFunding;
-        uint64 h = _hour();
-        if (m.listed && h > m.lastFundingHour && idx > 0) {
-            cum += _premium(m.mark, idx) * int256(uint256(h - m.lastFundingHour)) / int256(uint256(params.fundingDivisor));
-        }
-        a.collateral -= a.size * (cum - a.fundingSnap) / int256(WAD);
+        a.collateral += _pendingFunding(m, a, idx);
         v.collateral = a.collateral;
         v.size = a.size;
         v.entry = a.entry;
@@ -458,6 +488,20 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         v.initialMargin = notional * BPS / maxLeverageBps(id);
         v.maintenanceMargin = v.initialMargin * params.mmOfImBps / BPS;
         v.liquidatable = a.size != 0 && v.equity < v.maintenanceMargin.toInt256();
+    }
+
+    /// @notice Signed change to collateral from funding since the last account settlement.
+    function pendingFunding(bytes32 id, address who) external view returns (int256) {
+        return _pendingFunding(_markets[id], _accounts[id][who], oracle.getIndex(id).revenue);
+    }
+
+    function _pendingFunding(Market storage m, Account memory a, uint256 idx) internal view returns (int256) {
+        int256 cum = m.cumFunding;
+        uint64 h = _hour();
+        if (m.listed && h > m.lastFundingHour && idx > 0) {
+            cum += _premium(m.mark, idx) * int256(uint256(h - m.lastFundingHour)) / int256(uint256(params.fundingDivisor));
+        }
+        return -(a.size * (cum - a.fundingSnap) / int256(WAD));
     }
 
     /// @notice Leverage follows revenue volatility: steady earners get more, small agents at most 2x.
@@ -534,6 +578,8 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
             if (next == 0) a.entry = 0;
             else if ((next > 0) != (s > 0)) a.entry = price;
         }
+        // A reversal also closes the old position and its direction-specific instructions.
+        if (s != 0 && (next == 0 || (s > 0) != (next > 0))) delete _triggers[id][who];
         a.size = next;
 
         if (next > 0) m.longOI += uint256(next);
