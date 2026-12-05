@@ -53,7 +53,7 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
     return (
       <>
         {title}
-        <p className="muted">Trading opens when the market is live. Run pnpm dev to start the local chain, the agents and the market makers.</p>
+        <p className="muted">Trading is off on sample data.</p>
       </>
     );
   }
@@ -64,7 +64,7 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
     return (
       <>
         {title}
-        <p className="muted">Go long if you think this agent will earn more than the mark says, short if less.</p>
+        <p className="muted">Go long if you expect this agent to earn more than the mark price, short if you expect less.</p>
         {w.cfg.local && (
           <button className="btn block" onClick={w.connectLocal}>
             Use local test wallet
@@ -187,8 +187,8 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
       </div>
       <div className="control">
         <div className="control-head">
-          <label htmlFor="size">Size, weeks of revenue</label>
-          <b>{size.toFixed(3)}</b>
+          <label htmlFor="size">Size</label>
+          <b>{usd(size * index)}</b>
         </div>
         <input
           id="size"
@@ -201,12 +201,10 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
           onChange={(e) => (setSize(Number(e.target.value)), setQuotes([]))}
           style={{ ['--fill' as string]: `${(Math.min(size, maxUnits) / maxUnits) * 100}%` } as React.CSSProperties}
         />
-        <p className="note">
-          ≈ {usd(size * index)} notional at the index. One unit is one week of {market.name}&apos;s revenue; at most one unit is open per side.
-        </p>
+        <p className="note">{size.toFixed(3)} units. One unit is one week of this agent&apos;s revenue.</p>
       </div>
       <button className="btn block" disabled={!!busy || size <= 0} onClick={() => getQuotes(signed)}>
-        {busy === 'quotes' ? 'Buying quotes over x402…' : `Get quotes to ${side === 'long' ? 'buy' : 'sell'}`}
+        {busy === 'quotes' ? 'Asking market makers…' : `Get price to go ${side}`}
       </button>
 
       {quotes.length > 0 && (
@@ -218,13 +216,13 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
               </b>
               <span className="px">{usd(q.quote.price)}</span>
               <small>
-                quote fee {usd(q.fee, 3)} paid over x402 · {pct((Number(q.quote.price) - Number(market.index)) / Number(market.index), 2)} vs index
+                {pct((Number(q.quote.price) - Number(market.index)) / Number(market.index), 2)} vs revenue · quote fee {usd(q.fee, 3)}
               </small>
             </div>
           ))}
           {best && (
             <button className="btn block" disabled={!!busy} onClick={() => trade(best)}>
-              {busy === 'trade' ? 'Settling on chain…' : `${side === 'long' ? 'Buy' : 'Sell'} at ${usd(best.quote.price)}`}
+              {busy === 'trade' ? 'Confirming…' : `${side === 'long' ? 'Long' : 'Short'} at ${usd(best.quote.price)}`}
             </button>
           )}
         </div>
@@ -280,7 +278,7 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
               getQuotes(Math.round(close * 1e6) / 1e6);
             }}
           >
-            Get quotes to close
+            Close position
           </button>
         </>
       )}
@@ -294,7 +292,7 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
           </button>
         </div>
       </div>
-      <p className="note">Quotes come from market-maker agents found through ENS. Perp2AI&apos;s quote agent pays their x402 fee; you sign and settle on chain.</p>
+      <p className="note">Prices come from market-maker agents. You sign the trade in your wallet.</p>
     </>
   );
 }

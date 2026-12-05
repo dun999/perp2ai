@@ -227,7 +227,13 @@ export async function eligibility(name: string) {
     { label: `At least ${minPayers} outside payers`, ok: ix.payers >= minPayers, detail: `${ix.payers} counted` },
     { label: `At least ${minDays} days of history`, ok: ix.activeDays >= minDays, detail: `${ix.activeDays} days` },
   ];
-  return { eligible: checks.every((c) => c.ok), checks, attestedOwner: ix.owner };
+  return {
+    eligible: checks.every((c) => c.ok),
+    checks,
+    attestedOwner: ix.owner,
+    // the same checks as numbers, for progress bars
+    progress: { payers: ix.payers, minPayers, days: ix.activeDays, minDays, reported: ix.revenue > 0n && age <= maxAge },
+  };
 }
 
 export async function agentProfile(name: string) {

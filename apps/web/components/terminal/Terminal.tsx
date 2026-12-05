@@ -4,22 +4,13 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RevenueChart } from '../RevenueChart';
 import { TradePanel } from '../TradePanel';
-import { ago, pct, short, usd, usdCompact } from '@/lib/fmt';
+import { pct, usd, usdCompact } from '@/lib/fmt';
 import type { DetailPayload, MakerDTO, MarketDTO, MarketsPayload, PaymentsDTO, RevenueDTO } from '@/lib/types';
-import { ApiPanel, Copy, EnsPanel, MakersPanel, PaymentsPanel, ProfilePanel, RevenuePanel, TradesPanel, type AgentProfile } from './Panels';
+import { AgentPicker, type PickerRow } from './AgentPicker';
+import { AgentPanel, PaymentsPanel, TradesPanel, type AgentProfile } from './Panels';
 import { RevenueBars } from './RevenueBars';
 import { TermBar } from './TermBar';
 import s from './term.module.css';
-
-const TABS = [
-  ['revenue', 'Revenue'],
-  ['trades', 'Trades'],
-  ['payments', 'Payments'],
-  ['makers', 'Makers'],
-  ['ens', 'ENS'],
-  ['api', 'API'],
-] as const;
-type Tab = (typeof TABS)[number][0];
 
 interface AgentRow {
   name: string;
@@ -27,7 +18,7 @@ interface AgentRow {
   relayed: boolean;
 }
 
-/** Polls a JSON endpoint. `data` belongs to the current url only, so a switch never shows another market's numbers. */
+/** Polls a JSON endpoint. `data` belongs to the current url only, so a switch never shows another agent's numbers. */
 function usePoll<T>(url: string | null, ms: number, seed?: { url: string; data: T } | null) {
   const [state, setState] = useState<{ url: string; data: T } | null>(seed ?? null);
   const [error, setError] = useState<{ url: string; msg: string } | null>(null);
@@ -59,7 +50,20 @@ function usePoll<T>(url: string | null, ms: number, seed?: { url: string; data: 
 
 const byIndex = (a: MarketDTO, b: MarketDTO) => Number(BigInt(b.index) - BigInt(a.index));
 const label = (name: string) => name.split('.')[0];
-const parent = (name: string) => name.slice(name.indexOf('.'));
+
+/** One number in the market header; `tip` explains it in plain words on hover. */
+function Stat({ name, tip, tone, children }: { name: string; tip?: string; tone?: 'up' | 'down'; children: React.ReactNode }) {
+  return (
+    <div className={s.stat}>
+      <span className={tip ? s.tip : undefined} data-tip={tip}>
+        {name}
+      </span>
+      <b className={tone ? s[tone] : undefined}>{children}</b>
+    </div>
+  );
+}
+
+type Tab = 'trades' | 'payments' | 'agent';
 
 export function Terminal({ initial, initialDetail, initialName }: { initial: MarketsPayload; initialDetail: DetailPayload | null; initialName?: string }) {
   const list = usePoll<MarketsPayload>('/api/markets', 4000, { url: '/api/markets', data: initial });
@@ -68,46 +72,49 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   const demo = data.demo;
 
   const [selected, setSelected] = useState(initialDetail?.market.name ?? initialName ?? markets[0]?.name ?? '');
-  const [tab, setTab] = useState<Tab>('revenue');
-  const [interval, setIntervalKind] = useState<'day' | 'hour'>('day');
-  const [query, setQuery] = useState('');
-  const [origin, setOrigin] = useState('');
-  const filterRef = useRef<HTMLInputElement>(null);
+  const [tab, setTab] = useState<Tab>(initialDetail || !initialName ? 'trades' : 'payments');
+  const [interval, setIntervalKind] = useState<'hour' | 'day'>('hour');
 
   const listed = useMemo(() => new Set(markets.map((x) => x.name)), [markets]);
-  // a named agent without a market shows its income and listing checks instead
+  // an agent without a market yet shows its revenue and what it still needs before trading opens
   const isMarket = !!selected && (listed.has(selected) || initialDetail?.market.name === selected);
   const agentView = !demo && !!selected && !isMarket;
 
-  const detailUrl = isMarket ? `/api/markets/${encodeURIComponent(selected)}` : null;
-  const detail = usePoll<DetailPayload>(detailUrl, 5000, initialDetail ? { url: `/api/markets/${encodeURIComponent(initialDetail.market.name)}`, data: initialDetail } : null);
-  const revUrl = !demo && selected ? `/api/v1/agents/${selected}/revenue?interval=${interval}&days=${interval === 'hour' ? 3 : 14}` : null;
-  const rev = usePoll<RevenueDTO>(revUrl, 20_000);
-  const pay = usePoll<PaymentsDTO>(!demo && selected && tab === 'payments' ? `/api/v1/agents/${selected}/payments?days=7&limit=80` : null, 8000);
+  const detail = usePoll<DetailPayload>(
+    isMarket ? `/api/markets/${encodeURIComponent(selected)}` : null,
+    5000,
+    initialDetail ? { url: `/api/markets/${encodeURIComponent(initialDetail.market.name)}`, data: initialDetail } : null,
+  );
   const agents = usePoll<{ agents: AgentRow[] }>(demo ? null : '/api/v1/agents', 30_000);
   const makerList = usePoll<{ makers: MakerDTO[] }>(demo ? null : '/api/v1/makers', 60_000);
-  const profile = usePoll<AgentProfile>(agentView ? `/api/v1/agents/${selected}` : null, 30_000);
-  const hourly = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=hour&days=2` : null, 20_000);
+  const week = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=day&days=7` : null, 20_000);
+  const chartRev = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=${interval}&days=${interval === 'hour' ? 2 : 14}` : null, 20_000);
+  const profile = usePoll<AgentProfile>(!demo && selected ? `/api/v1/agents/${selected}` : null, 30_000);
+  const shownTab: Tab = !isMarket && tab === 'trades' ? 'payments' : tab;
+  const pay = usePoll<PaymentsDTO>(!demo && selected && shownTab === 'payments' ? `/api/v1/agents/${selected}/payments?days=7&limit=80` : null, 10_000);
 
   const m = isMarket ? (markets.find((x) => x.name === selected) ?? detail.data?.market ?? null) : null;
   const d = isMarket ? detail.data : null;
-  const q = query.trim().toLowerCase();
-  const shown = markets.filter((x) => x.name.includes(q));
+
+  // every agent in one list: trading markets first, then named agents that sell a service (market makers are left out)
   const makerNames = new Set((makerList.data?.makers ?? []).map((x) => x.name));
-  const unlisted = (agents.data?.agents ?? []).filter((a) => !listed.has(a.name) && a.name.includes(q));
-  // named agents that sell a service; makers sell quotes and never get a market of their own
-  const candidates = unlisted.filter((a) => !makerNames.has(a.name));
-  const nav = [...shown.map((x) => x.name), ...candidates.map((a) => a.name)];
-  const checks = profile.data?.listing?.checks ?? [];
+  const waiting = (agents.data?.agents ?? []).filter((a) => !listed.has(a.name) && !makerNames.has(a.name));
+  const rowsKey = markets.map((x) => `${x.name}:${x.index}`).join() + '|' + (makerList.data ? waiting.map((a) => a.name).join() : '');
+  const rows: PickerRow[] = useMemo(
+    () => {
+      const [live, rest] = rowsKey.split('|');
+      const out: PickerRow[] = live ? live.split(',').map((x) => ({ name: x.split(':')[0], trading: true, revenue: x.split(':')[1] })) : [];
+      if (rest) for (const n of rest.split(',')) out.push({ name: n, trading: false, revenue: null });
+      return out;
+    },
+    [rowsKey],
+  );
 
-  useEffect(() => setOrigin(window.location.origin), []);
-
-  // with nothing listed yet, open on the first named agent
-  // (after the maker list loads, so a maker's name is never picked)
-  const firstName = markets[0]?.name ?? (makerList.data ? candidates[0]?.name : undefined);
+  // with nothing trading yet, open on the first agent (after the maker list loads, so a maker is never picked)
+  const first = markets[0]?.name ?? (makerList.data ? waiting[0]?.name : undefined);
   useEffect(() => {
-    if (!selected && !demo && firstName) setSelected(firstName);
-  }, [selected, demo, firstName]);
+    if (!selected && !demo && first) setSelected(first);
+  }, [selected, demo, first]);
 
   const select = useCallback((name: string) => {
     setSelected(name);
@@ -124,339 +131,180 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const navKey = nav.join(',');
-  const move = useCallback(
-    (dir: number) => {
-      const list = navKey ? navKey.split(',') : [];
-      if (!list.length) return;
-      const i = list.indexOf(selected);
-      select(list[(i + dir + list.length) % list.length]);
-    },
-    [navKey, selected, select],
-  );
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.closest('input, textarea, select, [contenteditable]')) {
-        if (e.key === 'Escape') t.blur();
-        if (e.key === 'Enter' && t === filterRef.current && navKey) select(navKey.split(',')[0]);
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === '/') {
-        e.preventDefault();
-        filterRef.current?.focus();
-      } else if (e.key === 'ArrowDown' || e.key === 'j') {
-        e.preventDefault();
-        move(1);
-      } else if (e.key === 'ArrowUp' || e.key === 'k') {
-        e.preventDefault();
-        move(-1);
-      } else if (/^[1-6]$/.test(e.key)) setTab(TABS[Number(e.key) - 1][0]);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [move, select, navKey]);
-
-  // the chart fills its pane
+  // the chart fills its panel
   const chartBox = useRef<HTMLDivElement>(null);
   const [chartH, setChartH] = useState(0);
   useEffect(() => {
     const el = chartBox.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => setChartH(el.clientHeight - 12));
+    const ro = new ResizeObserver(() => setChartH(el.clientHeight - 8));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  const endpoint = !selected
-    ? '/api/v1/markets'
-    : {
-        revenue: `/api/v1/agents/${selected}/revenue?interval=${interval}`,
-        trades: isMarket ? `/api/v1/markets/${selected}/history` : '/api/v1/markets',
-        payments: `/api/v1/agents/${selected}/payments`,
-        makers: '/api/v1/makers',
-        ens: `/api/v1/agents/${selected}`,
-        api: '/api/v1/openapi.json',
-      }[tab];
-
-  const days = d && d.index.length > 1 ? Math.round((d.index.at(-1)!.t - d.index[0].t) / 86_400) : 7;
+  const prog = profile.data?.listing?.progress;
+  const tabs: [Tab, string][] = isMarket
+    ? [
+        ['trades', 'Trades'],
+        ['payments', 'Payments'],
+        ['agent', 'Agent'],
+      ]
+    : [
+        ['payments', 'Payments'],
+        ['agent', 'Agent'],
+      ];
 
   return (
     <div className={s.term}>
-      <TermBar current="markets" live={!demo} chainId={data.chainId}>
-        <span className={s.chain}>{new Date(data.now * 1000).toISOString().slice(0, 16).replace('T', ' ')} UTC</span>
-      </TermBar>
+      <TermBar current="markets" live={!demo} chainId={data.chainId} />
 
-      <section className={s.ticker} aria-label="Selected market">
+      <section className={s.marketBar} aria-label="Selected agent">
+        <AgentPicker current={selected} rows={rows} onPick={select} />
+        {profile.data?.records.description && <span className={s.about}>{profile.data.records.description}</span>}
         {m ? (
           <>
-            <div className={s.tickName}>
-              <b>
-                {label(m.name)}
-                <small>{parent(m.name)}</small>
-              </b>
-              <span>
-                {m.sponsored && <em className={`${s.tag} ${s.ok}`}>sponsored</em>}
-                {demo && <em className={s.tag}>sample</em>}
-                <span>owner {short(m.agentOwner)}</span>
-              </span>
-            </div>
-            <dl className={s.tick}>
-              <dt>Index, 7d outside revenue</dt>
-              <dd>{usd(m.index, 2)}</dd>
-            </dl>
-            <dl className={s.tick}>
-              <dt>Mark</dt>
-              <dd>
-                <span style={{ color: 'var(--accent)' }}>{usd(m.mark, 2)}</span>
-                <small className={m.premium >= 0 ? s.up : s.down}>{pct(m.premium, 2)}</small>
-              </dd>
-            </dl>
-            <dl className={s.tick}>
-              <dt>Funding / hour</dt>
-              <dd className={m.fundingRate >= 0 ? s.up : s.down}>
-                {pct(m.fundingRate, 3)}
-                <small className={s.dim}>{m.fundingRate >= 0 ? 'longs pay' : 'shorts pay'}</small>
-              </dd>
-            </dl>
-            <dl className={s.tick}>
-              <dt>Open interest / cap</dt>
-              <dd>
-                <span className={s.mini}>
-                  <i style={{ width: `${Math.min(100, m.oiUsed * 100)}%` }} />
-                </span>
-                {usdCompact(m.oiNotional)} <span className={s.dim}>/ {usdCompact(m.index)}</span>
-              </dd>
-            </dl>
-            <dl className={s.tick}>
-              <dt>Max leverage</dt>
-              <dd>{m.maxLeverage.toFixed(1)}×</dd>
-            </dl>
-            <dl className={s.tick}>
-              <dt>Outside payers</dt>
-              <dd>{m.payers}</dd>
-            </dl>
-            <dl className={s.tick}>
-              <dt>Index updated</dt>
-              <dd>{ago(m.updatedAt, data.now)}</dd>
-            </dl>
+            <Stat name="Revenue, 7 days" tip="What this agent earned from outside customers over the last 7 days. The market follows this number.">
+              {usd(m.index, 2)}
+            </Stat>
+            <Stat name="Mark price" tip="The price traders are paying now. Above the revenue means traders expect the agent to earn more.">
+              {usd(m.mark, 2)}
+              <small className={m.premium >= 0 ? s.up : s.down}>{pct(m.premium, 2)}</small>
+            </Stat>
+            <Stat name="Funding, 1 hour" tip="Paid every hour between longs and shorts to pull the price toward revenue. Positive: longs pay shorts." tone={m.fundingRate >= 0 ? 'up' : 'down'}>
+              {pct(m.fundingRate, 3)}
+            </Stat>
+            <Stat name="Open interest" tip="Value of all open positions. Each side is capped at one week of the agent's revenue.">
+              {usdCompact(m.oiNotional)}
+              <small className={s.muted}>of {usdCompact(m.index)}</small>
+            </Stat>
+            <Stat name="Max leverage">{m.maxLeverage.toFixed(1)}×</Stat>
+            <Stat name="Customers, 7 days" tip="Distinct outside wallets that paid this agent in the last 7 days. Wallets funded by the owner are left out.">
+              {m.payers}
+            </Stat>
           </>
         ) : agentView ? (
           <>
-            <div className={s.tickName}>
-              <b>
-                {label(selected)}
-                <small>{parent(selected)}</small>
-              </b>
-              <span>
-                <em className={s.tag}>not listed</em>
-                {profile.data?.owner && <span>owner {short(profile.data.owner)}</span>}
-              </span>
-            </div>
-            <dl className={s.tick}>
-              <dt>Gross income, 7d</dt>
-              <dd>{rev.data ? usd(rev.data.totals.trailing7d, 2) : '…'}</dd>
-            </dl>
-            <dl className={s.tick}>
-              <dt>Payments, {interval === 'hour' ? 3 : 14}d</dt>
-              <dd>{rev.data ? rev.data.totals.payments.toLocaleString('en-US') : '…'}</dd>
-            </dl>
-            <dl className={s.tick}>
-              <dt>Unique payers</dt>
-              <dd>{rev.data ? rev.data.totals.payers : '…'}</dd>
-            </dl>
-            <dl className={s.tick}>
-              <dt>Listing checks</dt>
-              <dd>
-                {checks.length ? `${checks.filter((c) => c.ok).length} of ${checks.length}` : '…'}
-                <small className={s.dim}>{profile.data?.listing?.eligible ? 'ready to list' : 'open to anyone once all pass'}</small>
-              </dd>
-            </dl>
+            <span className={s.tag}>Not trading yet</span>
+            <Stat name="Revenue, 7 days" tip="Everything customers paid this agent in the last 7 days, read from public payment records.">
+              {week.data ? usd(week.data.totals.trailing7d, 2) : '…'}
+            </Stat>
+            <Stat name="Payments, 7 days">{week.data ? week.data.totals.payments.toLocaleString('en-US') : '…'}</Stat>
+            <Stat name="Customers, 7 days" tip="Distinct wallets that paid this agent in the last 7 days.">
+              {week.data ? week.data.totals.payers : '…'}
+            </Stat>
           </>
-        ) : (
-          <div className={s.tickName}>
-            <b>No markets yet</b>
-            <span>
-              <Link href="/list">List the first agent</Link>
-            </span>
-          </div>
-        )}
+        ) : null}
       </section>
 
-      <div className={s.grid}>
-        <aside className={s.watch} aria-label="Markets">
-          <div className={s.paneHead}>
-            <span>
-              Markets <b>{markets.length}</b>
-            </span>
-            <span>{usdCompact(data.stats.weeklyRevenue)} / wk indexed</span>
-          </div>
-          <input
-            ref={filterRef}
-            className={s.filter}
-            placeholder="Filter  /"
-            aria-label="Filter markets"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            spellCheck={false}
-          />
-          <div className={s.wl} role="listbox" aria-label="Agent markets">
-            <div className={`${s.wlRow} ${s.wlHead}`} aria-hidden="true">
-              <span>Agent</span>
-              <span className={s.r}>Index</span>
-              <span className={s.r}>Prem.</span>
-            </div>
-            {shown.map((x) => (
-              <button key={x.id} className={s.wlRow} role="option" aria-selected={x.name === selected} onClick={() => select(x.name)}>
-                <span className={s.wlName}>
-                  <b>{label(x.name)}</b>
-                  <small>{pct(x.fundingRate, 3)} / h</small>
-                </span>
-                <span className={s.r}>{usd(x.index)}</span>
-                <span className={`${s.r} ${x.premium >= 0 ? s.up : s.down}`}>{pct(x.premium, 1)}</span>
-              </button>
-            ))}
-            {!shown.length && <p className={s.empty}>{q || markets.length ? 'No market matches.' : 'Nothing listed yet. Named agents below show live income until they qualify.'}</p>}
-
-            {!demo && (
-              <div className={s.names}>
-                <div className={s.sub}>
-                  <span>Named, not listed {unlisted.length > 0 && <b>{unlisted.length}</b>}</span>
-                  <Link href="/agents">Get a name</Link>
-                </div>
-                {unlisted.slice(0, 30).map((a) =>
-                  makerNames.has(a.name) ? (
-                    <div className={s.nameRow} key={a.name}>
-                      <span>{label(a.name)}</span>
-                      <span>maker</span>
-                    </div>
-                  ) : (
-                    <button key={a.name} className={s.nameRow} role="option" aria-selected={a.name === selected} onClick={() => select(a.name)}>
-                      <span>{label(a.name)}</span>
-                      <span>{a.relayed ? 'gasless' : short(a.owner)}</span>
-                    </button>
-                  ),
-                )}
-                {agents.data && !unlisted.length && <p className={s.empty}>Every named agent has a market.</p>}
-              </div>
-            )}
-          </div>
-        </aside>
-
-        <section className={s.chartPane} aria-label="Index and mark">
-          <div className={s.paneHead}>
+      <div className={s.body}>
+        <section className={s.chartPanel} aria-label="Chart">
+          <div className={s.panelHead}>
             {agentView ? (
-              <span>
-                Income per hour <b>48h</b>
-              </span>
+              <>
+                <span className={s.title}>Revenue {interval === 'hour' ? 'per hour, last 2 days' : 'per day, last 14 days'}</span>
+                <div className={s.toggle} role="group" aria-label="Chart period">
+                  <button aria-pressed={interval === 'hour'} onClick={() => setIntervalKind('hour')}>
+                    Hourly
+                  </button>
+                  <button aria-pressed={interval === 'day'} onClick={() => setIntervalKind('day')}>
+                    Daily
+                  </button>
+                </div>
+              </>
             ) : (
-              <span>
-                Index vs mark <b>{days}d</b>
+              <span className={s.legend}>
+                <span>
+                  <i />
+                  Revenue, 7 days
+                </span>
+                <span>
+                  <i className={s.mk} />
+                  Mark price
+                </span>
               </span>
             )}
-            <span className={s.legend} style={agentView ? { display: 'none' } : undefined}>
-              <span>
-                <i />
-                index
-              </span>
-              <span>
-                <i className={s.mk} />
-                mark
-              </span>
-              <span>
-                <i className={s.buy} />
-                buy
-              </span>
-              <span>
-                <i className={s.sell} />
-                sell
-              </span>
-            </span>
           </div>
           <div ref={chartBox} className={s.chartBox}>
             {agentView ? (
-              hourly.data ? (
+              chartRev.data ? (
                 <div className={s.chartBars}>
-                  <RevenueBars rev={hourly.data} />
+                  <RevenueBars rev={chartRev.data} />
                 </div>
               ) : (
-                <p className={s.note}>{hourly.error ?? 'Reading payments…'}</p>
+                <p className={s.note}>{chartRev.error ?? 'Loading…'}</p>
               )
             ) : d ? (
               chartH > 0 && <RevenueChart index={d.index} mark={d.mark} trades={d.trades} height={chartH} />
             ) : (
-              <p className={s.note}>{detail.error ?? (selected || demo ? 'Loading…' : 'Nothing listed yet.')}</p>
+              <p className={s.note}>{detail.error ?? (selected || demo ? 'Loading…' : 'No agents yet.')}</p>
             )}
           </div>
         </section>
 
-        <section className={s.bottom} aria-label="Market data">
+        <section className={s.bottomPanel} aria-label="Activity">
           <div className={s.tabs} role="tablist">
-            {TABS.map(([k, name], i) => (
-              <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
+            {tabs.map(([k, name]) => (
+              <button key={k} role="tab" aria-selected={shownTab === k} onClick={() => setTab(k)}>
                 {name}
-                <kbd>{i + 1}</kbd>
               </button>
             ))}
           </div>
           <div className={s.tabBody} role="tabpanel">
-            {tab === 'revenue' && <RevenuePanel rev={rev.data} market={m} error={rev.error} demo={demo} interval={interval} setInterval={setIntervalKind} />}
-            {tab === 'trades' && d && <TradesPanel trades={d.trades} now={d.now} index={d.market.index} makers={d.makers} />}
-            {tab === 'payments' && <PaymentsPanel p={pay.data} error={pay.error} demo={demo} now={data.now} />}
-            {tab === 'makers' && d && <MakersPanel makers={d.makers} />}
-            {tab === 'ens' && d && <EnsPanel d={d} />}
-            {tab === 'api' && selected && <ApiPanel name={selected} origin={origin} />}
-            {agentView && tab === 'trades' && <p className={s.note}>{label(selected)} has no market yet, so nothing has traded. Trades show here once it lists.</p>}
-            {agentView && tab === 'makers' && (makerList.data ? <MakersPanel makers={makerList.data.makers} /> : <p className={s.note}>Loading…</p>)}
-            {agentView && tab === 'ens' && (profile.data ? <ProfilePanel p={profile.data} /> : <p className={s.note}>{profile.error ?? 'Reading ENS…'}</p>)}
-            {isMarket && !d && tab !== 'revenue' && tab !== 'payments' && tab !== 'api' && <p className={s.note}>Loading…</p>}
+            {shownTab === 'trades' && (d ? <TradesPanel trades={d.trades} now={d.now} makers={d.makers} chainId={data.chainId} /> : <p className={s.note}>Loading…</p>)}
+            {shownTab === 'payments' && <PaymentsPanel p={pay.data} error={pay.error} demo={demo} now={data.now} chainId={data.chainId} />}
+            {shownTab === 'agent' && <AgentPanel d={d} p={profile.data} />}
           </div>
         </section>
 
         <aside className={s.ticket} aria-label="Trade">
-          <div className={`${s.paneHead} ${s.ticketHead}`}>
-            <span>{agentView ? 'Listing' : 'Ticket'}</span>
-            {(m || agentView) && <b>{label(m?.name ?? selected)}</b>}
-          </div>
           {m && <TradePanel key={m.name} market={m} demo={demo} bare />}
           {agentView && (
-            <>
-              <ul className={s.checks} aria-label="Listing checks">
-                {checks.map((c) => (
-                  <li key={c.label} className={c.ok ? s.pass : undefined}>
-                    <i aria-hidden="true" />
-                    <span>
-                      {c.label}
-                      <small>{/^0x[0-9a-f]{40}$/i.test(c.detail) ? short(c.detail) : c.detail}</small>
-                    </span>
-                    <b>{c.ok ? 'pass' : 'wait'}</b>
-                  </li>
-                ))}
-                {!checks.length && <li>{profile.error ?? 'Reading listing checks…'}</li>}
-              </ul>
-              <p className={s.ticketNote}>
-                Trading opens once {label(selected)} is listed. When every check passes, anyone can list it with one transaction. Indexers report every half hour.
+            <div className={s.opens}>
+              <h2>Trading opens soon</h2>
+              <p>
+                You will be able to go long or short on {label(selected)}&apos;s revenue once it has enough real customers. It lists automatically.
               </p>
-              <Link className="btn" href={`/list?name=${encodeURIComponent(selected)}`}>
-                {profile.data?.listing?.eligible ? 'List this agent' : 'Open the listing page'}
+              <div className={s.meter}>
+                <div>
+                  <span className={s.tip} data-tip="Wallets that paid this agent and are at least a day old. New wallets are left out so an owner can't fake demand.">
+                    Verified customers
+                  </span>
+                  <span className={s.num}>{prog ? `${Math.min(prog.payers, prog.minPayers)} / ${prog.minPayers}` : '…'}</span>
+                </div>
+                <i>
+                  <b style={{ width: `${prog ? Math.min(100, (prog.payers / prog.minPayers) * 100) : 0}%` }} />
+                </i>
+                {week.data && prog && week.data.totals.payers > prog.payers && (
+                  <small className={s.muted}>
+                    {week.data.totals.payers} paid so far. A new wallet counts once it is a day old.
+                  </small>
+                )}
+              </div>
+              <div className={s.meter}>
+                <div>
+                  <span>Days of revenue</span>
+                  <span className={s.num}>{prog ? `${Math.min(prog.days, prog.minDays)} / ${prog.minDays}` : '…'}</span>
+                </div>
+                <i>
+                  <b style={{ width: `${prog ? Math.min(100, (prog.days / prog.minDays) * 100) : 0}%` }} />
+                </i>
+              </div>
+              <div className={s.meter}>
+                <div>
+                  <span className={s.tip} data-tip="Independent indexers read the agent's payments and publish its revenue on Hedera every half hour.">
+                    Revenue confirmed by indexers
+                  </span>
+                  <span className={prog?.reported ? s.up : s.muted}>{prog ? (prog.reported ? 'Yes' : 'Waiting') : '…'}</span>
+                </div>
+              </div>
+              <Link className={s.secondary} href={`/list?name=${encodeURIComponent(selected)}`}>
+                Listing details
               </Link>
-            </>
+            </div>
           )}
+          {demo && !m && <p className={s.note}>No market selected.</p>}
         </aside>
       </div>
-
-      <footer className={s.status}>
-        <code>
-          <b>GET </b>
-          {endpoint}
-        </code>
-        <Copy text={`${origin}${endpoint}`} />
-        <span className={s.keys}>
-          <kbd>↑↓</kbd>market<kbd>/</kbd>filter<kbd>1–6</kbd>panels
-        </span>
-      </footer>
     </div>
   );
 }

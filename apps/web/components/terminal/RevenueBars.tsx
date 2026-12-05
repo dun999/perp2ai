@@ -5,9 +5,7 @@ import { usd, usdCompact } from '@/lib/fmt';
 import type { RevenueDTO } from '@/lib/types';
 import s from './term.module.css';
 
-const DAY = 86_400;
-
-/** Income per bucket. The last seven days, which the index is built from, are green. */
+/** Revenue per hour or per day. */
 export function RevenueBars({ rev }: { rev: RevenueDTO }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -32,8 +30,7 @@ export function RevenueBars({ rev }: { rev: RevenueDTO }) {
     const slot = (w - right) / pts.length;
     const bw = Math.max(1, slot * (pts.length > 60 ? 0.8 : 0.7));
     const Y = (v: number) => (1 - v / hi) * (h - bottom);
-    const weekFrom = rev.to - 7 * DAY;
-    const bars = pts.map((p, i) => ({ x: i * slot + (slot - bw) / 2, y: Y(vals[i]), w: bw, h: h - bottom - Y(vals[i]), week: p.t + (rev.interval === 'day' ? DAY : 3600) > weekFrom }));
+    const bars = pts.map((p, i) => ({ x: i * slot + (slot - bw) / 2, y: Y(vals[i]), w: bw, h: h - bottom - Y(vals[i]) }));
     const ticks = [0.5, 1].map((f) => (hi / 1.08) * f);
     const labelEvery = Math.ceil(pts.length / Math.max(2, Math.floor((w - right) / 70)));
     return { bars, Y, ticks, slot, right, bottom, labelEvery, h };
@@ -70,7 +67,7 @@ export function RevenueBars({ rev }: { rev: RevenueDTO }) {
             </g>
           ))}
           {g.bars.map((b, i) => (
-            <rect key={i} className={hover === i ? s.on : b.week ? s.week : s.old} x={b.x} y={b.y} width={b.w} height={Math.max(0, b.h)} />
+            <rect key={i} className={hover === i ? s.on : undefined} x={b.x} y={b.y} width={b.w} height={Math.max(0, b.h)} />
           ))}
           {rev.series.map((pt, i) =>
             i % g.labelEvery === 0 ? (
@@ -86,7 +83,7 @@ export function RevenueBars({ rev }: { rev: RevenueDTO }) {
           <span>{fmtT(p.t)} UTC</span>
           <span>{usd(p.revenue, 2)}</span>
           <span className={s.dim}>
-            {p.payments} payments · {p.payers} payers
+            {p.payments} {p.payments === 1 ? 'payment' : 'payments'} from {p.payers} {p.payers === 1 ? 'customer' : 'customers'}
           </span>
         </div>
       )}
