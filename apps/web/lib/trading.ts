@@ -19,7 +19,7 @@ function amount(body: Body, key: string, allowZero = false) {
   return n;
 }
 
-export function contracts() {
+function contracts() {
   const d = deployment();
   if (!d) throw new ApiError(503, 'market contracts unavailable');
   return d;
