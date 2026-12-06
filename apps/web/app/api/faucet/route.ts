@@ -12,7 +12,8 @@ let day = { start: 0, count: 0 };
 
 /**
  * Test money for trying the markets. Local stack: mints test USDC and sets gas. Testnet: sends test
- * USDC (and a little HBAR for gas) from FAUCET_KEY, once a day per address, with a daily cap.
+ * USDC only from FAUCET_KEY, once a day per address, with a daily cap. A new address becomes a
+ * Hedera account on this first token transfer.
  */
 export async function POST(req: Request) {
   return handle(async () => {
@@ -27,7 +28,7 @@ export async function POST(req: Request) {
       const wallet = createWalletClient({ account: privateKeyToAccount(localKey(ROLES.deployer)), chain: chainFor(CHAIN_ID, RPC_URL), transport: http(RPC_URL) });
       const hash = await wallet.writeContract({ address: d.usdc, abi: mockUsdcAbi, functionName: 'mint', args: [address, usdc(10_000)] });
       await p.waitForTransactionReceipt({ hash });
-      return { ok: true, amount: usdc(10_000).toString(), hbar: 0, tx: hash, message: 'Added 10,000 test USDC to your wallet' };
+      return { ok: true, amount: usdc(10_000).toString(), tx: hash, message: 'Added 10,000 test USDC to your wallet' };
     }
 
     const key = process.env.FAUCET_KEY;
@@ -42,13 +43,10 @@ export async function POST(req: Request) {
     day.count++;
 
     const amount = usdc(Number(process.env.FAUCET_USD ?? 1000));
-    const hbar = Number(process.env.FAUCET_HBAR ?? 1);
     const faucet = hederaPayer({ network: CHAIN_ID === 295 ? 'mainnet' : 'testnet', key, mirror: process.env.HEDERA_MIRROR_URL ?? 'https://testnet.mirrornode.hedera.com' });
     try {
-      // HBAR first: a new address becomes a Hedera account (and can hold tokens) on its first transfer
-      if (hbar > 0) await faucet.hbar(address, hbar);
       const tx = await faucet.pay(address, d.usdc, amount);
-      return { ok: true, amount: amount.toString(), hbar, tx, message: `Sent ${Number(formatUnits(amount, 6)).toLocaleString('en-US')} test USDC${hbar ? ` and ${hbar} HBAR for gas` : ''}` };
+      return { ok: true, amount: amount.toString(), tx, message: `Sent ${Number(formatUnits(amount, 6)).toLocaleString('en-US')} test USDC` };
     } catch (e) {
       drips.delete(address.toLowerCase());
       day.count--;

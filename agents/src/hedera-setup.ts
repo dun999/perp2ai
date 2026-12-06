@@ -265,7 +265,6 @@ const lines = (server: boolean): string[] => [
   `QUOTE_BUYER_KEY=${key('quote-buyer')}`,
   `FAUCET_KEY=${key('faucet')}`,
   'FAUCET_USD=1000',
-  'FAUCET_HBAR=0.5',
   'FAUCET_DAILY_CAP=8',
   '',
   '# testnet listing rules and gas budget',

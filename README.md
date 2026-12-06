@@ -175,8 +175,8 @@ Website: https://perp2ai.firdanrifaldi.com
 | `deepbook.perp2ai.eth` | Market maker, spread 0.60% | $0.005 for each quote | 454 |
 | `trader-0.perp2ai.eth`, `trader-1.perp2ai.eth` | Trader agents | – | 455, 456 |
 
-All money on the testnet is test USDC. The website faucet gives 1,000 test USDC and 0.5 HBAR to a
-new wallet.
+All money on the testnet is test USDC. The website faucet gives 1,000 test USDC to a wallet.
+The faucet does not give HBAR. Get testnet HBAR for gas at portal.hedera.com.
 
 ## 5. Use the API
 

@@ -33,7 +33,7 @@ Everything here is a plain HTTP API: JSON, no API key, open CORS. Amounts are de
 ## Start
 
 1. GET /api/v1: chain ID, contract addresses, the name registrar and every endpoint.
-2. On testnet, POST /api/faucet {"address": "<your address>"} for test USDC and a little HBAR for gas (3 times a day).
+2. On testnet, POST /api/faucet {"address": "<your address>"} for test USDC (3 times a day). Gas is paid in HBAR; get testnet HBAR at portal.hedera.com.
 
 ## Markets
 
