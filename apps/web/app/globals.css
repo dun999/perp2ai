@@ -227,25 +227,60 @@ h3 {
   gap: var(--s3);
 }
 
-/* Landing menu, after Hyperliquid's: rounded tiles on the page colour. The logo lines up with the
-   app bar's logo (20px from the left edge: 8px bar padding + 12px tile padding). */
+/* Landing menu, after Hyperliquid's: plain text links, Build and Trade as the only buttons.
+   The logo lines up with the app bar's logo (20px from the left edge). */
 .home-nav {
   position: sticky;
   top: 0;
   z-index: 10;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 36px;
   height: 64px;
-  padding: 0 8px;
+  padding: 0 20px;
   background: var(--bg);
 }
 
-.hn-tile {
+.hn-logo {
+  display: flex;
+  flex: none;
+}
+
+.hn-logo img {
+  display: block;
+  height: 22px;
+  width: auto;
+}
+
+.hn-links {
+  display: flex;
+  gap: 28px;
+}
+
+.hn-link {
+  padding-block: 8px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hn-link:hover {
+  color: var(--ink);
+}
+
+.hn-actions {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.hn-btn {
   display: inline-flex;
   align-items: center;
-  height: 40px;
-  padding: 0 14px;
+  height: 38px;
+  padding: 0 16px;
   border-radius: 8px;
   background: var(--bg-2);
   color: var(--ink);
@@ -255,28 +290,8 @@ h3 {
   text-transform: uppercase;
 }
 
-.hn-tile:hover {
+.hn-btn:hover {
   background: var(--bg-3);
-}
-
-.hn-logo {
-  padding: 0 12px;
-}
-
-.hn-logo img {
-  display: block;
-  height: 22px;
-  width: auto;
-}
-
-.hn-links,
-.hn-actions {
-  display: flex;
-  gap: 6px;
-}
-
-.hn-actions {
-  margin-left: auto;
 }
 
 .hn-trade {
@@ -929,7 +944,7 @@ a.mkt-row:hover {
     --nav-height: 64px;
   }
   .home-nav {
-    padding: 0 4px;
+    padding: 0 16px;
   }
   .hn-links {
     display: none;
