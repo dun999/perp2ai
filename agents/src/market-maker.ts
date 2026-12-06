@@ -43,25 +43,29 @@ async function ensureRegistered() {
   c.log(`registered as ${name}`);
 }
 
-/** Keep enough collateral in every listed market to back quotes. */
+/** Fund one account for the combined open-interest caps of all listed markets. */
 async function ensureCollateral() {
-  const markets = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarkets' });
-  for (const m of markets) {
-    const acct = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getAccount', args: [m.id, me] });
-    const want = m.index * 2n; // can back the whole open-interest cap at 2x
-    if (acct.collateral >= want / 2n) continue;
-    const amount = want - (acct.collateral > 0n ? acct.collateral : 0n);
-    const allowance = await c.pub.readContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [me, c.dep.perp] });
-    if (allowance < amount) {
-      await c.pub.waitForTransactionReceipt({
-        hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, MAX_ALLOWANCE] }),
-      });
-    }
+  const contract = { address: c.dep.perp, abi: perpMarketAbi } as const;
+  const [markets, account] = await Promise.all([
+    c.pub.readContract({ ...contract, functionName: 'getMarkets' }),
+    c.pub.readContract({ ...contract, functionName: 'getMarginAccount', args: [me] }),
+  ]);
+  const target = markets.reduce((sum, m) => sum + 2n * m.oiCapNotional, 0n);
+  if (account.equity >= target / 2n) return;
+  const wallet = await c.pub.readContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'balanceOf', args: [me] }).catch(() => 0n);
+  // deposit what the wallet holds when the caps ask for more
+  const amount = target - account.equity < wallet ? target - account.equity : wallet;
+  if (amount <= 0n) return;
+  const allowance = await c.pub.readContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [me, c.dep.perp] });
+  if (allowance < amount) {
     await c.pub.waitForTransactionReceipt({
-      hash: await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'deposit', args: [m.id, amount] }),
+      hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, MAX_ALLOWANCE] }),
     });
-    c.log(`deposited ${fmtUsd(amount)} into ${m.name}`);
   }
+  await c.pub.waitForTransactionReceipt({
+    hash: await c.wallet.writeContract({ ...contract, functionName: 'deposit', args: [amount] }),
+  });
+  c.log(`deposited ${fmtUsd(amount)} across ${markets.length} markets`);
 }
 
 /** Fair value = index projected 3 days ahead on its recent trend, skewed against inventory. */
@@ -97,15 +101,18 @@ serve(port, async (req) => {
   // refuse before charging when the quote could never settle
   const m = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarket', args: [market] });
   if (!m.listed) return json({ error: `${marketName} is not listed` }, 404);
-  const [takerAcct, mine, params] = await Promise.all([
+  const [takerAcct, mine, params, minOiCap] = await Promise.all([
     c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getAccount', args: [market, getAddress(taker)] }),
     c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getAccount', args: [market, me] }),
     c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'params' }),
+    c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'minOiCap' }),
   ]);
   const pos = (x: bigint) => (x > 0n ? x : 0n);
   const longOIAfter = m.longOI + pos(takerAcct.size + size) - pos(takerAcct.size) + pos(mine.size - size) - pos(mine.size);
-  // the same cap the contract enforces: open interest per side up to oiCapBps of one day's revenue
-  if (longOIAfter > m.longOI && longOIAfter * BPS > WAD * BigInt(params[3])) return json({ error: 'open interest cap reached' }, 409);
+  // the same cap the contract enforces: oiCapBps of one day's revenue, or minOiCap of notional if larger
+  const capRevenue = (WAD * BigInt(params[3])) / BPS;
+  const capFloor = m.index > 0n ? (minOiCap * WAD) / m.index : 0n;
+  if (longOIAfter > m.longOI && longOIAfter > (capFloor > capRevenue ? capFloor : capRevenue)) return json({ error: 'open interest cap reached' }, 409);
 
   const gate = await x402(
     req,

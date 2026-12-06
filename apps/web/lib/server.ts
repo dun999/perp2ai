@@ -80,7 +80,8 @@ function toDTO(m: RawMarket): MarketDTO {
     fundingRate: Number(m.fundingRateWad) / 1e18,
     longOI: m.longOI.toString(),
     oiNotional: ((m.longOI * index) / WAD).toString(),
-    oiUsed: Number(m.longOI) / 1e18,
+    oiCap: m.oiCapNotional.toString(),
+    oiUsed: m.oiCapNotional > 0n ? Number((m.longOI * index) / WAD) / Number(m.oiCapNotional) : 0,
     maxLeverage: Number(m.maxLeverageBps) / 10_000,
     insurance: m.insurance.toString(),
     payers: m.payers,
@@ -173,18 +174,21 @@ export async function getAccount(market: Hex, who: Address): Promise<AccountDTO 
   const d = deployment();
   if (!d) return null;
   const p = pub();
-  const [a, bal, allowance] = await Promise.all([
-    p.readContract({ address: d.perp, abi: perpMarketAbi, functionName: 'getAccount', args: [market, who] }),
-    p.readContract({ address: d.usdc, abi: mockUsdcAbi, functionName: 'balanceOf', args: [who] }),
-    p.readContract({ address: d.usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [who, d.perp] }),
+  const blockNumber = await p.getBlockNumber({ cacheTime: 0 });
+  const contract = { address: d.perp, abi: perpMarketAbi, blockNumber } as const;
+  const [a, margin, bal, allowance] = await Promise.all([
+    p.readContract({ ...contract, functionName: 'getAccount', args: [market, who] }),
+    p.readContract({ ...contract, functionName: 'getMarginAccount', args: [who] }),
+    p.readContract({ address: d.usdc, abi: mockUsdcAbi, functionName: 'balanceOf', args: [who], blockNumber }),
+    p.readContract({ address: d.usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [who, d.perp], blockNumber }),
   ]);
   return {
-    collateral: a.collateral.toString(),
+    collateral: margin.collateral.toString(),
     size: a.size.toString(),
     entry: a.entry.toString(),
-    equity: a.equity.toString(),
-    initialMargin: a.initialMargin.toString(),
-    maintenanceMargin: a.maintenanceMargin.toString(),
+    equity: margin.equity.toString(),
+    initialMargin: margin.initialMargin.toString(),
+    maintenanceMargin: margin.maintenanceMargin.toString(),
     liquidatable: a.liquidatable,
     walletUsdc: bal.toString(),
     allowance: allowance.toString(),

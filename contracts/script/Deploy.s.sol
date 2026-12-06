@@ -13,10 +13,12 @@ import {NameHash} from "../src/libraries/NameHash.sol";
 import {ERC8004IdentityMock} from "../src/mocks/ERC8004IdentityMock.sol";
 import {ERC8004ReputationMock} from "../src/mocks/ERC8004ReputationMock.sol";
 
-/// @notice Deploys Perp2AI and writes ../deployments/<chainId>.json for the agents and the web app.
+/// @notice Set ORACLE to deploy only PerpMarket. A full deployment also writes ../deployments/<chainId>.json.
 ///
 /// Env:
 ///   PRIVATE_KEY        deployer key
+///   ORACLE             existing IndexOracle for market-only deployment (requires USDC_ADDRESS)
+///   OI_CAP_BPS         per-side open interest cap in basis points (default 10000)
 ///   INDEXERS           comma-separated indexer addresses
 ///   QUORUM             reports needed per epoch (default 2)
 ///   USDC_ADDRESS       USDC EVM address (Hedera: the token's long-zero address). Unset: deploy MockUSDC
@@ -34,11 +36,21 @@ import {ERC8004ReputationMock} from "../src/mocks/ERC8004ReputationMock.sol";
 contract Deploy is Script {
     function run() external {
         uint256 pk = vm.envUint("PRIVATE_KEY");
+        address usdcAddr = vm.envOr("USDC_ADDRESS", address(0));
+        if (vm.envExists("ORACLE")) {
+            address existingOracle = vm.envAddress("ORACLE");
+            require(existingOracle.code.length != 0 && usdcAddr != address(0), "ORACLE and USDC_ADDRESS required");
+            vm.startBroadcast(pk);
+            PerpMarket market = new PerpMarket(IERC20(usdcAddr), IndexOracle(existingOracle));
+            _configureMarket(market);
+            vm.stopBroadcast();
+            console2.log("perp  ", address(market));
+            return;
+        }
+
         address[] memory indexers = vm.envAddress("INDEXERS", ",");
         uint8 quorum = uint8(vm.envOr("QUORUM", uint256(2)));
-        address usdcAddr = vm.envOr("USDC_ADDRESS", address(0));
         bool deployNames = vm.envOr("DEPLOY_NAMES", false);
-        bool schedule = vm.envOr("HEALTH_SCHEDULE", false);
 
         vm.startBroadcast(pk);
         if (usdcAddr == address(0)) usdcAddr = address(new MockUSDC());
@@ -68,15 +80,7 @@ contract Deploy is Script {
             names = address(registry);
             registrar = address(r);
         }
-        if (schedule) {
-            perp.setHealthSchedule(
-                true,
-                uint64(vm.envOr("HEALTH_INTERVAL", uint256(1 hours))),
-                uint32(vm.envOr("HEALTH_BATCH", uint256(25))),
-                vm.envOr("HEALTH_GAS", uint256(3_000_000))
-            );
-        }
-        _listingRules(perp);
+        _configureMarket(perp);
         vm.stopBroadcast();
 
         string memory k = "deployment";
@@ -100,14 +104,29 @@ contract Deploy is Script {
         console2.log("agent registrar", registrar);
     }
 
+    function _configureMarket(PerpMarket perp) internal {
+        if (vm.envOr("HEALTH_SCHEDULE", false)) {
+            perp.setHealthSchedule(
+                true,
+                uint64(vm.envOr("HEALTH_INTERVAL", uint256(1 hours))),
+                uint32(vm.envOr("HEALTH_BATCH", uint256(25))),
+                vm.envOr("HEALTH_GAS", uint256(3_000_000))
+            );
+        }
+        _listingRules(perp);
+    }
+
     /// Listing rules from the environment, so a fresh testnet can list agents sooner than mainnet.
     function _listingRules(PerpMarket perp) internal {
         PerpMarket.Params memory p = _params(perp);
         p.minActiveDays = uint32(vm.envOr("MIN_ACTIVE_DAYS", uint256(p.minActiveDays)));
+        p.oiCapBps = uint16(vm.envOr("OI_CAP_BPS", uint256(p.oiCapBps)));
         p.minPayers = uint32(vm.envOr("MIN_PAYERS", uint256(p.minPayers)));
         p.smallRevenue = vm.envOr("SMALL_REVENUE", p.smallRevenue);
         p.maxIndexAge = uint64(vm.envOr("MAX_INDEX_AGE", uint256(p.maxIndexAge)));
         perp.setParams(p);
+        uint256 minOiCapUsd = vm.envOr("MIN_OI_CAP_USD", uint256(0));
+        if (minOiCapUsd > 0) perp.setMinOiCap(minOiCapUsd * 1e6);
     }
 
     function _params(PerpMarket perp) internal view returns (PerpMarket.Params memory p) {

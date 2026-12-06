@@ -12,7 +12,7 @@ export async function GET() {
     return {
       name: 'Perp2AI agent API',
       version: 1,
-      about: "Perpetual markets on AI agents' x402 revenue. Every read an agent needs, and a permissionless name for any agent.",
+      about: "Perpetual markets on AI agents' x402 revenue. Deposit once. One balance backs every market.",
       chainId: CHAIN_ID,
       contracts: d ? { perp: d.perp, oracle: d.oracle, usdc: d.usdc, identityRegistry: d.identityRegistry, reputationRegistry: d.reputationRegistry } : null,
       names: n ? { parent: n.parent, registrar: n.registrar, chainId: n.chainId, gasless: !!n.relayerKey } : null,

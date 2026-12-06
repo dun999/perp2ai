@@ -32,9 +32,10 @@ await every(pace(4000, 300_000), async () => {
     return;
   }
   const margin = m.index / 2n;
-  if (acct.collateral < margin / 2n) {
+  const account = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarginAccount', args: [me] });
+  if (account.available < margin / 2n) {
     await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, MAX_ALLOWANCE] }) });
-    await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'deposit', args: [id, margin] }) });
+    await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'deposit', args: [margin - account.available] }) });
   }
   const size = target - acct.size;
   const { quotes } = await buyQuotes({ makers: await discoverMakers(c.pub, c.dep.perp, c.names), market: name, size, taker: me, payer: payerFor(c), maxFee: usdc(0.05) });

@@ -20,8 +20,6 @@ export interface Position {
   entry: string;
   mark: string;
   index: string;
-  margin: string;
-  equity: string;
   unrealizedPnl: string;
   initialMargin: string;
   maintenanceMargin: string;
@@ -32,10 +30,17 @@ export interface Position {
   trigger: { takeProfit: string; stopLoss: string };
 }
 
+/** One balance backs every market (cross margin), like Binance or Hyperliquid. */
 export interface Account {
   address: string;
   walletUsdc: string;
   allowance: string;
+  collateral: string;
+  equity: string;
+  initialMargin: string;
+  maintenanceMargin: string;
+  available: string;
+  withdrawable: string;
   markets: Position[];
 }
 

@@ -269,6 +269,8 @@ const lines = (server: boolean): string[] => [
   '',
   '# testnet listing rules and gas budget',
   'MIN_ACTIVE_DAYS=0',
+  'OI_CAP_BPS=65000',
+  'MIN_OI_CAP_USD=10000',
   'MIN_PAYER_AGE_DAYS=0',
   'HEALTH_SCHEDULE=true',
   'HEALTH_INTERVAL=43200',

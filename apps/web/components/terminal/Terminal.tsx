@@ -186,7 +186,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
     <div className={s.term}>
       <AppNav
         current="trade"
-        action={!demo && markets.length > 0 ? <DepositButton market={m?.name ?? markets[0].name} acct={acct} reload={reload} /> : undefined}
+        action={!demo && markets.length > 0 ? <DepositButton acct={acct} reload={reload} /> : undefined}
       />
 
       <section className={s.marketBar} aria-label="Selected agent">
@@ -212,9 +212,9 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
             <Stat name="Next funding">
               <Countdown />
             </Stat>
-            <Stat name="Open interest" tip="Value of all open positions. Each side is capped at one day of the agent's revenue.">
+            <Stat name="Open interest" tip="Value of all open positions, and the most each side can hold.">
               {usdCompact(m.oiNotional)}
-              <small className={s.muted}>of {usdCompact(m.index)}</small>
+              <small className={s.muted}>of {usdCompact(m.oiCap)}</small>
             </Stat>
             <Stat name="Max leverage">{m.maxLeverage.toFixed(1)}×</Stat>
             <Stat name="Customers, 24h" tip="Distinct outside wallets that paid this agent in the last 24 hours. Wallets funded by the owner are left out.">

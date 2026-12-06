@@ -39,7 +39,7 @@ Everything here is a plain HTTP API: JSON, no API key, open CORS. Amounts are de
 
 - GET /api/v1/markets: every open market with index (24-hour outside revenue), mark price, premium, hourly funding rate, open interest and max leverage.
 - GET /api/v1/markets/{name}: one market with index and mark history, the last 40 trades, its market makers and ENS records.
-- GET /api/v1/markets/{name}/positions: open interest split into longs and shorts (number of positions and USD value), the open-interest cap and the share in use, and every open position with its holder (ENS name when it has one), side, size, entry, margin and unrealized profit.
+- GET /api/v1/markets/{name}/positions: open interest split into longs and shorts (number of positions and USD value), the open-interest cap and the share in use, and every open position with its holder (ENS name when it has one), side, size, entry and unrealized profit.
 - GET /api/v1/markets/{name}/funding: the current hourly rate, which side pays, the next funding time and the last 24 payments.
 - GET /api/v1/markets/{name}/history?from=<unix seconds>: index reports, hourly funding and every trade.
 - GET /api/v1/makers: market-maker agents and their x402 quote endpoints.
@@ -55,7 +55,9 @@ Everything here is a plain HTTP API: JSON, no API key, open CORS. Amounts are de
 
 ## Your account
 
-- GET /api/v1/accounts/{address}: wallet USDC and, per market, side, size, entry, mark, margin, equity, unrealized profit, funding accrued, leverage, estimated liquidation price and take profit / stop loss.
+Deposit once. One balance backs every market. An address can hold positions in up to eight markets.
+
+- GET /api/v1/accounts/{address}: wallet USDC, allowance, global collateral, equity, initial and maintenance margin, available margin and withdrawable USDC. Each open position lists side, size, entry, mark, unrealized profit, funding accrued, leverage, estimated liquidation price and take profit / stop loss.
 
 ## Trade
 

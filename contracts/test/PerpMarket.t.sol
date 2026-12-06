@@ -163,6 +163,18 @@ contract PerpMarketTest is Test {
         _trade(-int256(WAD / 4), R);
     }
 
+    function test_minimumOpenInterestCapInDollars() public {
+        // a floor of 3R of notional lifts the cap from 1 unit to 3 units
+        perp.setMinOiCap(3 * R);
+        _trade(int256(3 * WAD), R);
+        PerpMarket.Quote memory q = _quote(int256(1), R);
+        bytes memory sig = _signQuote(q);
+        vm.prank(taker);
+        vm.expectRevert(PerpMarket.OpenInterestCap.selector);
+        perp.trade(q, sig);
+        assertEq(perp.getMarket(id).oiCapNotional, 3 * R);
+    }
+
     function test_pumpingRevenueCostsMoreThanItPays() public {
         // long the full cap N = R, then pay P into the agent
         _trade(int256(WAD), R);
@@ -198,8 +210,8 @@ contract PerpMarketTest is Test {
     function test_fundingLongsPayShortsWhenMarkAboveIndex() public {
         uint256 px = R * 104 / 100;
         _trade(int256(WAD / 2), px); // traders expect growth: mark moves above index
-        int256 tBefore = perp.getAccount(id, taker).collateral;
-        int256 mBefore = perp.getAccount(id, maker).collateral;
+        int256 tBefore = perp.getMarginAccount(taker).collateral;
+        int256 mBefore = perp.getMarginAccount(maker).collateral;
         uint256 mark = perp.getMarket(id).mark;
 
         vm.warp(block.timestamp + 1 hours);
@@ -208,8 +220,16 @@ contract PerpMarketTest is Test {
 
         int256 expected = int256(WAD / 2) * (int256(mark) - int256(R)) / 24 / int256(WAD);
         assertEq(perp.pendingFunding(id, taker), -expected);
-        assertApproxEqAbs(tBefore - perp.getAccount(id, taker).collateral, expected, 1);
-        assertApproxEqAbs(perp.getAccount(id, maker).collateral - mBefore, expected, 1);
+        assertEq(perp.getMarginAccount(taker).collateral, tBefore);
+        assertEq(perp.getAccount(id, taker).pendingFunding, -expected);
+        PerpMarket.MarginAccountView memory pending = perp.getMarginAccount(taker);
+        assertEq(pending.equity, tBefore + perp.getAccount(id, taker).unrealizedPnl - expected);
+        // Increase at the same fill price so the only cash movements are funding and the taker fee.
+        _trade(int256(WAD / 4), px);
+        int256 fee = int256(px / 4 * 10 / 10_000);
+        assertEq(perp.getMarginAccount(taker).collateral, tBefore - expected - fee);
+        assertEq(perp.getMarginAccount(maker).collateral, mBefore + expected);
+        assertEq(perp.pendingFunding(id, taker), 0);
     }
 
     function test_insiderMayOnlyShort() public {
@@ -353,6 +373,129 @@ contract PerpMarketTest is Test {
         assertEq(MockHSS(address(0x16b)).calls(), 1);
     }
 
+    function _list(string memory name) internal returns (bytes32 market) {
+        market = perp.marketId(name);
+        _reportFor(market, R, 42, 30, 2_000, agentOwner);
+        perp.listMarket(name);
+    }
+
+    function _tradeOn(bytes32 market, int256 size) internal {
+        PerpMarket.Quote memory q = _quote(size, R);
+        q.market = market;
+        bytes memory sig = _signQuote(q);
+        vm.prank(taker);
+        perp.trade(q, sig);
+    }
+
+    function test_oneDepositBacksTwoMarketsAndLimitsWithdrawals() public {
+        bytes32 other = _list("second.eth");
+        _reportFor(other, R, 42, 30, 1_000, agentOwner); // 5x here, 2.5x on the first market
+        _tradeOn(id, int256(WAD / 2));
+        _tradeOn(other, -int256(WAD / 2));
+        PerpMarket.MarginAccountView memory a = perp.getMarginAccount(taker);
+        assertEq(a.openMarkets.length, 2);
+        assertEq(a.collateral, int256(1_000_000e6 - 2 * (R / 2 / 1000)));
+        assertEq(a.equity, a.collateral);
+        assertEq(a.initialMargin, R / 5 + R / 10);
+        assertEq(a.maintenanceMargin, a.initialMargin / 2);
+        assertEq(a.available, uint256(a.equity) - a.initialMargin);
+
+        vm.startPrank(taker);
+        vm.expectRevert(abi.encodeWithSelector(PerpMarket.InsufficientMargin.selector, taker));
+        perp.withdraw(a.available + 1);
+        perp.withdraw(a.available);
+        vm.stopPrank();
+        assertEq(perp.getMarginAccount(taker).available, 0);
+    }
+
+    function test_tradeChecksMakerAcrossMarketsAndRollsBack() public {
+        bytes32 other = _list("second.eth");
+        _tradeOn(id, int256(WAD / 2));
+        PerpMarket.MarginAccountView memory beforeTrade = perp.getMarginAccount(maker);
+        vm.prank(maker);
+        perp.withdraw(beforeTrade.available);
+
+        PerpMarket.Quote memory q = _quote(int256(WAD / 4), R);
+        q.market = other;
+        bytes memory sig = _signQuote(q);
+        vm.prank(taker);
+        vm.expectRevert(abi.encodeWithSelector(PerpMarket.InsufficientMargin.selector, maker));
+        perp.trade(q, sig);
+        assertFalse(perp.nonceUsed(maker, q.nonce));
+        assertEq(perp.getAccount(other, taker).size, 0);
+        assertEq(perp.getMarginAccount(maker).openMarkets.length, 1);
+    }
+
+    function test_staleOpenMarketBlocksWithdrawUntilIndexRecovers() public {
+        bytes32 other = _list("second.eth");
+        _tradeOn(id, int256(WAD / 4));
+        _tradeOn(other, int256(WAD / 4));
+        vm.warp(block.timestamp + 4 hours);
+        _report(R, 42, 30, 2_000, agentOwner);
+        vm.prank(taker);
+        vm.expectRevert(PerpMarket.StaleIndex.selector);
+        perp.withdraw(1);
+        _reportFor(other, R, 42, 30, 2_000, agentOwner);
+        vm.prank(taker);
+        perp.withdraw(1);
+    }
+
+    function test_liquidationStopsOnceRemainingPositionIsHealthy() public {
+        bytes32 other = _list("second.eth");
+        vm.prank(taker);
+        perp.withdraw(1_000_000e6 - 19_500e6);
+        _tradeOn(id, int256(WAD / 2));
+        _tradeOn(other, int256(WAD / 2));
+        _report(R * 2 / 5, 42, 30, 2_000, agentOwner);
+        vm.expectRevert(PerpMarket.NotLiquidatable.selector);
+        perp.liquidate(id, taker);
+        _reportFor(other, R * 55 / 100, 42, 30, 2_000, agentOwner);
+        assertTrue(perp.getAccount(id, taker).liquidatable);
+        assertTrue(perp.getAccount(other, taker).liquidatable);
+        perp.liquidate(id, taker);
+        assertFalse(perp.getAccount(other, taker).liquidatable);
+        assertEq(perp.getMarginAccount(taker).openMarkets.length, 1);
+        vm.expectRevert(PerpMarket.NotLiquidatable.selector);
+        perp.liquidate(other, taker);
+    }
+
+    function test_insuranceCoversDebtOnlyAfterLastClose() public {
+        bytes32 other = _list("second.eth");
+        _report(R, 42, 30, 500, agentOwner);
+        _reportFor(other, R, 42, 30, 500, agentOwner);
+        vm.prank(taker);
+        perp.withdraw(995_000e6);
+        _tradeOn(id, int256(WAD / 2));
+        _tradeOn(other, int256(WAD / 2));
+        _report(R / 5, 42, 30, 500, agentOwner);
+        perp.liquidate(id, taker);
+        assertLt(perp.getMarginAccount(taker).collateral, 0);
+        assertEq(perp.getMarket(id).badDebt, 0);
+        perp.liquidate(other, taker);
+        assertGt(perp.getMarket(other).badDebt, 0);
+        assertEq(perp.getMarginAccount(taker).collateral, 0);
+    }
+
+    function test_openMarketCapReleasesSlotOnlyOnFullClose() public {
+        uint256 cap = perp.MAX_OPEN_MARKETS();
+        for (uint256 i; i < cap; ++i) {
+            _tradeOn(_list(string.concat(vm.toString(i), ".eth")), int256(WAD / 4));
+        }
+        PerpMarket.Quote memory q = _quote(int256(WAD / 4), R);
+        bytes memory sig = _signQuote(q);
+        vm.prank(taker);
+        vm.expectRevert(PerpMarket.TooManyMarkets.selector);
+        perp.trade(q, sig);
+        bytes32 first = perp.marketId("0.eth");
+        _tradeOn(first, -int256(WAD / 2)); // reversal still occupies the same slot
+        assertEq(perp.getMarginAccount(taker).openMarkets.length, cap);
+        _tradeOn(first, int256(WAD / 4));
+        vm.prank(taker);
+        perp.trade(q, sig); // reverted attempts did not consume the quote
+        assertEq(perp.getMarginAccount(taker).openMarkets.length, cap);
+        assertEq(perp.getMarginAccount(maker).openMarkets.length, cap);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     function _thinLong() internal returns (address alice) {
@@ -361,7 +504,7 @@ contract PerpMarketTest is Test {
         uint256 im = (R / 2) * 10_000 / perp.maxLeverageBps(id);
         usdc.mint(alice, im + 500e6);
         vm.prank(alice);
-        perp.deposit(id, im + 500e6);
+        perp.deposit(im + 500e6);
         PerpMarket.Quote memory q = _quoteFor(alice, int256(WAD / 2), R);
         bytes memory sig = _signQuote(q);
         vm.prank(alice);
@@ -372,7 +515,7 @@ contract PerpMarketTest is Test {
         usdc.mint(who, amount);
         vm.startPrank(who);
         usdc.approve(address(perp), type(uint256).max);
-        if (amount > 0) perp.deposit(id, amount);
+        if (amount > 0) perp.deposit(amount);
         vm.stopPrank();
     }
 

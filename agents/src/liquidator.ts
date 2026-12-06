@@ -13,14 +13,25 @@ c.log(`liquidator ${c.wallet.account.address} watching all markets`);
 await every(pace(2000, 60_000), async () => {
   const markets = await c.pub.readContract({ ...contract, functionName: 'getMarkets' });
   let makers: MakerInfo[] | undefined;
-  for (const m of markets) {
-    const traders = await c.pub.readContract({ ...contract, functionName: 'traders', args: [m.id] });
-    for (const who of traders) {
-      if (who.toLowerCase() === c.dep.perp.toLowerCase()) continue;
+  const byId = new Map(markets.map(m => [m.id, m]));
+  const traders = new Set((await Promise.all(markets.map(m =>
+    c.pub.readContract({ ...contract, functionName: 'traders', args: [m.id] })
+  ))).flat());
+  for (const who of traders) {
+    if (who.toLowerCase() === c.dep.perp.toLowerCase()) continue;
+    const account = await c.pub.readContract({ ...contract, functionName: 'getMarginAccount', args: [who] }).catch(error => {
+      c.log(`keeper ${shortAddr(who)}: ${revertReason(error)}`);
+      return null;
+    });
+    if (!account) continue;
+    for (const id of account.openMarkets) {
+      const m = byId.get(id);
+      if (!m) continue;
       try {
         const args = [m.id, who] as const;
         const a = await c.pub.readContract({ ...contract, functionName: 'getAccount', args });
         if (!a.size) continue;
+        // This flag reflects the whole account after any preceding liquidation receipt.
         if (a.liquidatable) {
           const hash = await c.wallet.writeContract({ ...contract, functionName: 'liquidate', args });
           const r = await c.pub.waitForTransactionReceipt({ hash });

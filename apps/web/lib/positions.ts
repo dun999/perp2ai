@@ -1,5 +1,5 @@
 import { getAddress, type Address } from 'viem';
-import { WAD, agentName, registeredAgents, tradeHistory } from '@perp2ai/core';
+import { WAD, agentName, registeredAgents } from '@perp2ai/core';
 import { listedMarket } from './trading';
 import { namesConfig } from './agents';
 import { pub } from './server';
@@ -11,9 +11,8 @@ import { pub } from './server';
 export async function marketPositions(name: string) {
   const p = pub();
   const block = await p.getBlockNumber({ cacheTime: 0 });
-  const { d, contract, m } = await listedMarket(name, block);
-  const trades = await tradeHistory(p, d.perp, m.id, BigInt(d.startBlock));
-  const holders = [...new Set(trades.flatMap((t) => [getAddress(t.taker), getAddress(t.maker)]))];
+  const { contract, m } = await listedMarket(name, block);
+  const holders = await p.readContract({ ...contract, functionName: 'traders', args: [m.id], blockNumber: block });
 
   const cfg = namesConfig();
   const byOwner = new Map<Address, string>();
@@ -36,8 +35,7 @@ export async function marketPositions(name: string) {
         size: a.size.toString(),
         notional: ((size * m.mark) / WAD).toString(),
         entry: a.entry.toString(),
-        margin: a.collateral.toString(),
-        unrealizedPnl: (a.equity - a.collateral).toString(),
+        unrealizedPnl: a.unrealizedPnl.toString(),
       };
     })
     .sort((x, y) => Number(BigInt(y.notional) - BigInt(x.notional)));

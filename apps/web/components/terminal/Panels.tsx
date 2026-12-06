@@ -191,8 +191,7 @@ export function PositionsPanel({ acct, connected, onPick, reload }: { acct: Acco
   if (!connected) return <Msg>Connect a wallet to see your positions.</Msg>;
   if (!acct) return <Msg>Loading…</Msg>;
   const open = acct.markets.filter((p) => p.side !== 'flat');
-  const idle = acct.markets.filter((p) => p.side === 'flat' && BigInt(p.margin) > 0n);
-  if (!open.length && !idle.length) return <Msg>No open positions.</Msg>;
+  if (!open.length) return <Msg>No open positions.</Msg>;
 
   const close = async (p: Position) => {
     setBusy(p.market);
@@ -225,7 +224,9 @@ export function PositionsPanel({ acct, connected, onPick, reload }: { acct: Acco
                 Liquidation
               </span>
             </th>
-            <th className={s.r}>Margin</th>
+            <th className={s.r}>
+              <span className={s.tip} data-tip="The part of your account margin this position uses.">Margin</span>
+            </th>
             <th className={s.r}>
               <span className={s.tip} data-tip="Funding paid (negative) or received since your last trade in this market.">
                 Funding
@@ -256,7 +257,7 @@ export function PositionsPanel({ acct, connected, onPick, reload }: { acct: Acco
                   {usd(p.unrealizedPnl, 2)}
                 </td>
                 <td className={`${s.r} ${s.mono}`}>{p.estimatedLiquidationPrice ? usd(p.estimatedLiquidationPrice, 2) : '–'}</td>
-                <td className={`${s.r} ${s.mono}`}>{usd(p.margin, 2)}</td>
+                <td className={`${s.r} ${s.mono}`}>{usd(p.initialMargin, 2)}</td>
                 <td className={`${s.r} ${s.mono} ${fund > 0n ? s.up : fund < 0n ? s.down : ''}`}>{usd(p.fundingAccrued, 2)}</td>
                 <td>
                   <button className={s.link} onClick={() => setEdit(p)}>
@@ -271,19 +272,6 @@ export function PositionsPanel({ acct, connected, onPick, reload }: { acct: Acco
               </tr>
             );
           })}
-          {idle.map((p) => (
-            <tr key={p.market}>
-              <td>
-                <button className={s.link} onClick={() => onPick(p.market)}>
-                  {label(p.market)}
-                </button>
-              </td>
-              <td className={s.dim}>No position</td>
-              <td colSpan={5} />
-              <td className={`${s.r} ${s.mono}`}>{usd(p.margin, 2)}</td>
-              <td colSpan={3} />
-            </tr>
-          ))}
         </tbody>
       </table>
       {msg && <p className={`${s.note} ${msg.ok ? s.up : s.down}`}>{msg.text}</p>}

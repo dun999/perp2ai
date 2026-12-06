@@ -22,8 +22,8 @@ const tools = [
     reduceOnly: { type: 'boolean' }, execute: { type: 'boolean' },
   }, ['market', 'side']),
   tool('close', 'Quote and sign a full close of the wallet position.', { market }),
-  tool('deposit', 'Sign approval if needed and deposit USDC margin.', { market, amount }),
-  tool('withdraw', 'Sign a margin withdrawal to this wallet.', { market, amount }),
+  tool('deposit', 'Sign approval if needed and deposit USDC for all markets.', { amount }),
+  tool('withdraw', 'Sign a margin withdrawal to this wallet.', { amount }),
   tool('tpsl', 'Sign mark-price triggers. Zero disables a leg.', { market, takeProfit: amount, stopLoss: amount }),
 ];
 
@@ -31,17 +31,21 @@ async function call(name: string, args: Record<string, unknown>) {
   const api = '/api/v1';
   if (name === 'markets') return request(api + '/markets');
   if (name === 'account') return portfolio();
-  if (typeof args.market !== 'string' || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.eth$/.test(args.market)) throw new Error('valid market name required');
-  const market = args.market;
-  if (name === 'revenue') return request(`${api}/agents/${market}/revenue`);
-  if (name === 'funding') return request(`${api}/markets/${market}/funding`);
   if (name === 'deposit') {
-    const { transactions } = await request<{ transactions: UnsignedTx[] }>(api + '/tx/deposit', { market, from: address, amount: args.amount });
+    const { transactions } = await request<{ transactions: UnsignedTx[] }>(api + '/tx/deposit', { from: address, amount: args.amount });
     if (transactions.length !== 1 && transactions.length !== 2) throw new Error('unexpected deposit transactions');
     const hashes: Hex[] = [];
     for (const [i, tx] of transactions.entries()) hashes.push(await send(tx, i === transactions.length - 1 ? contracts.perp : contracts.usdc));
     return { hashes };
   }
+  if (name === 'withdraw') {
+    const result = await request<{ transaction: UnsignedTx }>(api + '/tx/withdraw', { amount: args.amount });
+    return { ...result, hash: await send(result.transaction, contracts.perp) };
+  }
+  if (typeof args.market !== 'string' || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.eth$/.test(args.market)) throw new Error('valid market name required');
+  const market = args.market;
+  if (name === 'revenue') return request(`${api}/agents/${market}/revenue`);
+  if (name === 'funding') return request(`${api}/markets/${market}/funding`);
   if (name === 'quote') {
     const { execute = false, ...order } = args;
     if (typeof execute !== 'boolean') throw new Error('execute must be boolean');

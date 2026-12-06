@@ -38,11 +38,11 @@ console.log(`Registered ${name} and verified ERC-8004 agent ${minted.agentId}`);
 
 const start = await portfolio();
 assert(BigInt(start.walletUsdc) >= BigInt(amount));
-const deposit = await request<{ transactions: UnsignedTx[] }>(api + '/tx/deposit', { market, from: address, amount });
+const deposit = await request<{ transactions: UnsignedTx[] }>(api + '/tx/deposit', { from: address, amount });
 assert.equal(deposit.transactions.length, 2);
 signed.push(await send(deposit.transactions[0], contracts.usdc));
 signed.push(await send(deposit.transactions[1], contracts.perp));
-assert.equal((await accountMarket())?.margin, amount);
+assert.equal((await portfolio()).collateral, amount);
 console.log('Deposited 100 USDC');
 
 const open = await request<{ transaction: UnsignedTx; quote: { size: string }; quotes: unknown[] }>(api + '/orders/quote', {
@@ -66,13 +66,13 @@ console.log(`Verified both triggers and read hourly funding ${funding.rateWad} W
 const close = await request<{ transaction: UnsignedTx; quote: { size: string } }>(api + '/orders/close', { market, taker: address });
 assert.equal(BigInt(close.quote.size), -BigInt(position.size));
 signed.push(await send(close.transaction, contracts.perp));
-const flat = await accountMarket();
-assert(flat && flat.size === '0' && BigInt(flat.margin) > 0n);
-assert.deepEqual(flat.trigger, { takeProfit: '0', stopLoss: '0' });
 const beforeWithdraw = await portfolio();
-const withdraw = await request<{ transaction: UnsignedTx }>(api + '/tx/withdraw', { market, amount: flat.margin });
+assert(!beforeWithdraw.markets.some(row => row.market === market));
+const { withdrawable } = beforeWithdraw;
+assert(BigInt(withdrawable) > 0n);
+const withdraw = await request<{ transaction: UnsignedTx }>(api + '/tx/withdraw', { amount: withdrawable });
 signed.push(await send(withdraw.transaction, contracts.perp));
 const final = await portfolio();
-assert.equal(BigInt(final.walletUsdc), BigInt(beforeWithdraw.walletUsdc) + BigInt(flat.margin));
+assert.equal(BigInt(final.walletUsdc), BigInt(beforeWithdraw.walletUsdc) + BigInt(withdrawable));
 assert(!final.markets.some(row => row.market === market));
-console.log(`Closed and withdrew ${flat.margin} base units. ${signed.length} wallet transactions confirmed.`);
+console.log(`Closed and withdrew ${withdrawable} base units. ${signed.length} wallet transactions confirmed.`);

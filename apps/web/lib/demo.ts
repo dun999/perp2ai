@@ -45,6 +45,7 @@ function market(i: number, now: number): MarketDTO {
     fundingRate: premium / 24,
     longOI: String(BigInt(Math.round(oiUsed * 1e6)) * 10n ** 12n),
     oiNotional: String((index * BigInt(Math.round(oiUsed * 1e6))) / 1_000_000n),
+    oiCap: index.toString(),
     oiUsed,
     maxLeverage: [4.2, 1.6, 2.8, 6.1][i] ?? 2,
     insurance: String(Math.round(Number(index) * 0.004)),

@@ -12,10 +12,28 @@ export interface Position {
   market: string;
   size: string;
   mark: string;
-  margin: string;
+  side: 'long' | 'short';
+  entry: string;
+  index: string;
+  notional: string;
+  unrealizedPnl: string;
+  initialMargin: string;
+  maintenanceMargin: string;
+  estimatedLiquidationPrice: string | null;
+  leverageWad: string | null;
+  liquidatable: boolean;
+  fundingAccrued: string;
   trigger: { takeProfit: string; stopLoss: string };
 }
 export interface Portfolio {
+  address: Address;
+  blockNumber: string;
+  collateral: string;
+  equity: string;
+  initialMargin: string;
+  maintenanceMargin: string;
+  available: string;
+  withdrawable: string;
   walletUsdc: string;
   allowance: string;
   markets: Position[];

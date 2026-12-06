@@ -12,6 +12,8 @@ export interface MarketDTO {
   fundingRate: number;
   longOI: string;
   oiNotional: string;
+  /** the most each side can hold, USDC notional */
+  oiCap: string;
   oiUsed: number;
   maxLeverage: number;
   insurance: string;

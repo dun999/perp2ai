@@ -25,18 +25,18 @@ const me = c.wallet.account.address;
 const payer = payerFor(c);
 const rand = rng(100 + n);
 
-async function ensureCollateral(id: `0x${string}`, index: bigint) {
-  const acct = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getAccount', args: [id, me] });
+async function ensureCollateral(index: bigint) {
+  const acct = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarginAccount', args: [me] });
   const want = index / 2n;
   if (acct.collateral >= want / 2n) return acct;
-  const amount = want - (acct.collateral > 0n ? acct.collateral : 0n);
+  const amount = want - acct.collateral;
   const allowance = await c.pub.readContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [me, c.dep.perp] });
   if (allowance < amount) {
     await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, MAX_ALLOWANCE] }) });
   }
-  await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'deposit', args: [id, amount] }) });
+  await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'deposit', args: [amount] }) });
   c.log(`deposited ${fmtUsd(amount)} margin`);
-  return c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getAccount', args: [id, me] });
+  return c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarginAccount', args: [me] });
 }
 
 c.log(`trader ${n} (${strategy}) ${me}`);
@@ -44,7 +44,10 @@ await every(pace(7000 + n * 1500, argInt('TRADE_EVERY_SEC', 3 * 3600) * 1000 + n
   const markets = (await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarkets' })).filter((m) => m.listed);
   if (!markets.length) return;
   const m = markets[Math.floor(rand() * markets.length)];
-  const acct = await ensureCollateral(m.id, m.index);
+  const [acct, position] = await Promise.all([
+    ensureCollateral(m.index),
+    c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getAccount', args: [m.id, me] }),
+  ]);
 
   // view: expected revenue growth over 3 days vs the premium already in the mark
   const growth = growthPerDay(await indexHistory(c.pub, c.dep.oracle, m.id, BigInt(c.dep.startBlock))) * 3;
@@ -52,9 +55,9 @@ await every(pace(7000 + n * 1500, argInt('TRADE_EVERY_SEC', 3 * 3600) * 1000 + n
   const edge = strategy === 'momentum' ? growth - premium : premium > 0.02 ? -premium : growth;
   const conviction = Math.max(-1, Math.min(1, edge * 12));
   const lev = Number(m.maxLeverageBps) / 10_000;
-  const maxUnits = Math.min(0.3, (Number(acct.equity > 0n ? acct.equity : 0n) * lev * 0.6) / Number(m.index));
+  const maxUnits = Math.min(0.3, (Number(acct.available + position.initialMargin) * lev * 0.6) / Number(m.index));
   const target = BigInt(Math.round(conviction * maxUnits * 1e6)) * 10n ** 12n;
-  let delta = target - acct.size;
+  let delta = target - position.size;
   const step = WAD / 20n;
   if (delta > step) delta = step;
   if (delta < -step) delta = -step;

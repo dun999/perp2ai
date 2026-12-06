@@ -102,6 +102,8 @@ await wait(
   }),
 );
 
+await wait(await deployer.writeContract({ address: dep.perp, abi: perpMarketAbi, functionName: 'setMinOiCap', args: [usdc(10_000)] }));
+
 console.log('seed: USDC');
 const mint = async (to: Address, dollars: number) =>
   wait(await deployer.writeContract({ address: dep.usdc, abi: mockUsdcAbi, functionName: 'mint', args: [to, usdc(dollars)] }));

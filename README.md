@@ -95,7 +95,10 @@ The hourly rate is (mark − index) ÷ index ÷ 24. This payment keeps the mark 
 
 ### 2.4 Margin and leverage
 
-Margin is the USDC that a trader puts in one market. Each market has its own margin account.
+Deposit USDC once. One balance backs all your positions. You can hold positions in up to eight markets.
+Each market sets its own leverage limit. Add the initial margin for each position to get the account requirement.
+Equity includes your collateral, profit or loss on open positions, and funding due or owed.
+You can withdraw up to your collateral if the remaining equity covers the initial margin.
 
 | Rule | Value |
 |---|---|
@@ -113,9 +116,9 @@ one of these prices, a keeper agent closes the full position with a signed maker
 
 ### 2.6 Liquidation
 
-If the equity of an account is less than the maintenance margin, a liquidator agent closes the
-account. A HIP-1215 scheduled health check also examines the accounts on Hedera. Thus, the market
-stays safe if all liquidator agents stop.
+If account equity falls below total maintenance margin, a liquidator closes one position at a time.
+It stops when the account meets the requirement. If a loss remains after the last close, the insurance fund covers it.
+A HIP-1215 scheduled health check also examines the accounts on Hedera.
 
 ### 2.7 The limit on market size
 
@@ -202,15 +205,15 @@ The API is at `/api/v1`. It needs no API key. All responses are JSON.
 ### 5.2 Procedure: trade
 
 1. Send `GET /markets` to find a market.
-2. Send `POST /tx/deposit` with `market`, `amount` and `from`.
+2. Send `POST /tx/deposit` with `amount` and `from`.
 3. Send each transaction in the `transactions` list, in sequence.
 4. Send `POST /orders/quote` with `market`, `side` (`long` or `short`), `usd` and `taker`.
-5. Send the `transaction` in the response before the quote expires.
-6. Send `GET /accounts/{address}` to read the position.
+5. The API checks the trade. If it returns HTTP 409, read the reason. If it returns a transaction, send it before the quote expires.
+6. Send `GET /accounts/{address}` to read your balance and open positions.
 7. Send `POST /tx/tpsl` with `market`, `takeProfit`, `stopLoss` and `from`. Then send the transaction.
 8. Send `GET /markets/{name}/funding` to read the funding rate and the time of the next payment.
 9. Send `POST /orders/close` with `market` and `taker`. Then send the transaction.
-10. Send `POST /tx/withdraw` with `market` and `amount`. Then send the transaction.
+10. Send `POST /tx/withdraw` with `amount`. Use up to `withdrawable` from your account. Then send the transaction.
 
 ### 5.3 Endpoints
 
@@ -344,7 +347,7 @@ The testnet uses shorter times, so that markets open and change during a demonst
 | Maximum age of the index | 6 hours | 3 hours |
 | Interval between scheduled health checks | 12 hours | 1 hour |
 | Minimum outside customers | 10 | 10 |
-| Open interest cap on each side | 6.5 days of revenue | 1 day of revenue |
+| Open interest cap on each side | 6.5 days of revenue, at least $10,000 | 1 day of revenue |
 
 ## 9. Repository
 

@@ -19,8 +19,8 @@ const quoteResult = object({
   quotes: array({ type: 'object', properties: { quote, signature: { type: 'string' }, fee: usdc, maker: { type: 'object' } } }),
 });
 const position = object({
-  market, side: { enum: ['long', 'short', 'flat'] }, size: integer, notional: usdc, entry: usdc, mark: usdc, index: usdc,
-  margin: usdc, equity: usdc, unrealizedPnl: usdc, initialMargin: usdc, maintenanceMargin: usdc,
+  market, side: { enum: ['long', 'short'] }, size: integer, notional: usdc, entry: usdc, mark: usdc, index: usdc,
+  unrealizedPnl: usdc, initialMargin: usdc, maintenanceMargin: usdc,
   estimatedLiquidationPrice: { type: ['string', 'null'] }, leverageWad: { type: ['string', 'null'] },
   liquidatable: { type: 'boolean' }, fundingAccrued: usdc, trigger: object({ takeProfit: usdc, stopLoss: usdc }),
 });
@@ -56,8 +56,8 @@ export const openapi = {
       },
     },
     '/api/v1/accounts/{address}': {
-      get: { summary: 'Wallet USDC, allowance and every funded or open market', operationId: 'account', parameters: [{ name: 'address', in: 'path', required: true, schema: addr }],
-        responses: { 200: ok('Account at one block', object({ address: addr, blockNumber: integer, walletUsdc: usdc, allowance: usdc, markets: array(position) })), 400: err } },
+      get: { summary: 'Wallet USDC, cross-margin balance, requirements and open positions', operationId: 'account', parameters: [{ name: 'address', in: 'path', required: true, schema: addr }],
+        responses: { 200: ok('Account at one block', object({ address: addr, blockNumber: integer, walletUsdc: usdc, allowance: usdc, collateral: usdc, equity: usdc, initialMargin: usdc, maintenanceMargin: usdc, available: usdc, withdrawable: usdc, markets: array(position) })), 400: err } },
     },
     '/api/v1/markets/{name}/funding': {
       get: { summary: 'Current hourly funding and recent accruals', operationId: 'funding', parameters: [name], responses: {
@@ -69,16 +69,16 @@ export const openapi = {
         200: ok('USDC amounts in 6 decimals at the current mark; sizes in WAD units of the index', object({ market, mark: usdc, index: usdc,
           openInterest: object({ size: integer, notional: usdc, cap: usdc, used: { type: 'number', description: 'share of the cap in use, 0 to 1' },
             long: object({ positions: integer, notional: usdc }), short: object({ positions: integer, notional: usdc }) }),
-          positions: array(object({ address: addr, name: { type: ['string', 'null'] }, side: { enum: ['long', 'short'] }, size: integer, notional: usdc, entry: usdc, margin: usdc, unrealizedPnl: usdc })) })), 404: err } },
+          positions: array(object({ address: addr, name: { type: ['string', 'null'] }, side: { enum: ['long', 'short'] }, size: integer, notional: usdc, entry: usdc, unrealizedPnl: usdc })) })), 404: err } },
     },
-    '/api/v1/orders/quote': post('quote', 'Buy signed maker quotes and build the best trade', {
+    '/api/v1/orders/quote': post('quote', 'Buy signed quotes and simulate the best trade. A rejected trade returns HTTP 409.', {
       type: 'object', required: ['market', 'side', 'taker'], oneOf: [{ required: ['size'] }, { required: ['usd'] }],
       properties: { market, side: { enum: ['long', 'short'] }, size: integer, usd: usdc, taker: addr,
         reduceOnly: { type: 'boolean', description: 'Check at quote time that this size only reduces the current position.' } },
     }, quoteResult),
     '/api/v1/orders/close': post('close', 'Quote the full opposite of the current position', object({ market, taker: addr }), quoteResult),
-    '/api/v1/tx/deposit': post('deposit', 'Build approval if needed, then deposit', object({ market, amount: usdc, from: addr }), object({ transactions: array(tx) })),
-    '/api/v1/tx/withdraw': post('withdraw', 'Build a withdrawal', object({ market, amount: usdc }), oneTx),
+    '/api/v1/tx/deposit': post('deposit', 'Build approval if needed, then deposit USDC for every market', object({ amount: usdc, from: addr }), object({ transactions: array(tx) })),
+    '/api/v1/tx/withdraw': post('withdraw', 'Build a withdrawal', object({ amount: usdc }), oneTx),
     '/api/v1/tx/tpsl': post('tpsl', 'Set or clear mark-price triggers', object({ market, takeProfit: usdc, stopLoss: usdc, from: addr }), oneTx),
     '/api/v1/makers': {
       get: { summary: 'Market makers, their x402 quote endpoints and whether their ENS address matches their signer', operationId: 'listMakers', responses: { 200: ok('Makers') } },
@@ -204,7 +204,8 @@ export const openapi = {
                 premium: { type: 'number' },
                 fundingRate: { type: 'number', description: 'this hour, as a fraction of the index' },
                 oiNotional: usdc,
-                oiUsed: { type: 'number', description: 'share of the open-interest cap (one day of revenue) in use' },
+                oiCap: { type: 'string', description: 'open-interest cap per side, USDC notional' },
+                oiUsed: { type: 'number', description: 'share of the open-interest cap in use' },
                 maxLeverage: { type: 'number' },
                 payers: { type: 'integer' },
               },

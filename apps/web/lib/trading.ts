@@ -1,5 +1,5 @@
-import { encodeFunctionData, erc20Abi, getAddress, isAddress, maxInt256, maxUint256, type Address, type Hex } from 'viem';
-import { bestQuote, nodeOf, perpMarketAbi, WAD } from '@perp2ai/core';
+import { BaseError, ContractFunctionRevertedError, encodeFunctionData, erc20Abi, getAddress, isAddress, maxInt256, maxUint256, type Address, type Hex } from 'viem';
+import { bestQuote, fmtUsd, nodeOf, perpMarketAbi, WAD } from '@perp2ai/core';
 import { ApiError, nameParam } from './api';
 import { requestQuotes } from './quote-buyer';
 import { CHAIN_ID, RPC_URL, deployment, pub } from './server';
@@ -42,18 +42,18 @@ function transaction(to: Address, data: Hex) {
 export async function deposit(body: Body) {
   const from = addressParam(body.from, 'from');
   const n = amount(body, 'amount');
-  const { d, m } = await listedMarket(body.market);
+  const d = contracts();
   const allowance = await pub().readContract({ address: d.usdc, abi: erc20Abi, functionName: 'allowance', args: [from, d.perp] });
   const transactions = [];
   if (allowance < n) transactions.push(transaction(d.usdc, encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [d.perp, n] })));
-  transactions.push(transaction(d.perp, encodeFunctionData({ abi: perpMarketAbi, functionName: 'deposit', args: [m.id, n] })));
+  transactions.push(transaction(d.perp, encodeFunctionData({ abi: perpMarketAbi, functionName: 'deposit', args: [n] })));
   return { transactions };
 }
 
 export async function withdraw(body: Body) {
   const n = amount(body, 'amount');
-  const { d, m } = await listedMarket(body.market);
-  return { transaction: transaction(d.perp, encodeFunctionData({ abi: perpMarketAbi, functionName: 'withdraw', args: [m.id, n] })) };
+  const d = contracts();
+  return { transaction: transaction(d.perp, encodeFunctionData({ abi: perpMarketAbi, functionName: 'withdraw', args: [n] })) };
 }
 
 export async function tpsl(body: Body) {
@@ -91,47 +91,95 @@ export async function order(body: Body, close: boolean) {
       if ((size > 0n && size > -a.size) || (size < 0n && size < -a.size)) throw new ApiError(409, 'order must only reduce the current position');
     }
   }
-  const { quotes, failures } = await requestQuotes(m.name, size, taker);
+  const { quotes, failures, expired } = await requestQuotes(m.name, size, taker);
   const best = bestQuote(quotes);
-  if (!best) throw new ApiError(503, `no maker supplied a matching quote${failures.length ? ` (${failures.map(f => `${f.maker.name}: ${f.error}`).join('; ')})` : ''}`);
-  const data = encodeFunctionData({ abi: perpMarketAbi, functionName: 'trade', args: [best.quote, best.signature] });
+  if (!best) {
+    if (expired) throw new ApiError(409, 'The quotes expired. Request a new quote.');
+    if (failures.some(f => /open interest cap/i.test(f.error))) {
+      throw new ApiError(409, 'This trade would exceed the market’s open interest limit. Reduce the order size.');
+    }
+    throw new ApiError(503, `no maker supplied a matching quote${failures.length ? ` (${failures.map(f => `${f.maker.name}: ${f.error}`).join('; ')})` : ''}`);
+  }
+  const trade = { ...contract, functionName: 'trade', args: [best.quote, best.signature] } as const;
+  try {
+    await pub().simulateContract({ ...trade, account: taker });
+  } catch (error) {
+    const revert = error instanceof BaseError ? error.walk(e => e instanceof ContractFunctionRevertedError) : undefined;
+    if (!(revert instanceof ContractFunctionRevertedError)) throw error;
+    switch (revert.data?.errorName) {
+      case 'InsufficientMargin': {
+        if (String(revert.data.args?.[0]).toLowerCase() === best.quote.maker.toLowerCase()) {
+          throw new ApiError(409, 'The maker has too little margin to fill this order. Request another quote.');
+        }
+        const [account, current] = await Promise.all([
+          pub().readContract({ ...contract, functionName: 'getMarginAccount', args: [taker] }),
+          pub().readContract({ ...contract, functionName: 'getAccount', args: [m.id, taker] }),
+        ]);
+        const nextSize = current.size + best.quote.size;
+        const nextNotional = (nextSize < 0n ? -nextSize : nextSize) * best.quote.price / WAD;
+        const additional = nextNotional * 10_000n / m.maxLeverageBps - current.initialMargin;
+        const estimate = additional > 0n ? ` At the quoted price this adds about ${fmtUsd(additional, 2)} of initial margin.` : '';
+        throw new ApiError(409, `Not enough margin.${estimate} Your account has ${fmtUsd(account.available, 2)} available. Deposit USDC or reduce the order size.`);
+      }
+      case 'OpenInterestCap': throw new ApiError(409, 'This trade would exceed the market’s open interest limit. Reduce the order size.');
+      case 'StaleIndex': throw new ApiError(409, 'An index price is out of date. Try again after the next update.');
+      case 'QuoteExpired': throw new ApiError(409, 'This quote expired. Request a new quote.');
+      case 'TooManyMarkets': throw new ApiError(409, 'A party to this trade already has positions in eight markets.');
+      case 'InsiderMustBeShort': throw new ApiError(409, 'The agent owner can only hold a short position in this market.');
+      default: throw new ApiError(409, 'The contract rejected this trade. Check the order and request a new quote.');
+    }
+  }
+  const data = encodeFunctionData(trade);
   return { quote: best.quote, signature: best.signature, quotes, failures: failures.map(f => ({ maker: f.maker.name, error: f.error })), transaction: transaction(contract.address, data) };
 }
 
 export async function accountSummary(who: Address) {
   const d = contracts();
-  const blockNumber = await pub().getBlockNumber({ cacheTime: 0 });
+  const client = pub();
+  const block = await client.getBlock({ blockTag: 'latest' });
+  const blockNumber = block.number;
   const contract = { address: d.perp, abi: perpMarketAbi, blockNumber } as const;
   const token = { address: d.usdc, abi: erc20Abi, blockNumber } as const;
-  const [markets, params, walletUsdc, allowance] = await Promise.all([
-    pub().readContract({ ...contract, functionName: 'getMarkets' }),
-    pub().readContract({ ...contract, functionName: 'params' }),
-    // on Hedera these revert for a wallet that has never held the token: that wallet has 0
-    pub().readContract({ ...token, functionName: 'balanceOf', args: [who] }).catch(() => 0n),
-    pub().readContract({ ...token, functionName: 'allowance', args: [who, d.perp] }).catch(() => 0n),
+  const [account, params, walletUsdc, allowance] = await Promise.all([
+    client.readContract({ ...contract, functionName: 'getMarginAccount', args: [who] }),
+    client.readContract({ ...contract, functionName: 'params' }),
+    // On Hedera these calls can revert for a wallet that has never held the token.
+    client.readContract({ ...token, functionName: 'balanceOf', args: [who] }).catch(() => 0n),
+    client.readContract({ ...token, functionName: 'allowance', args: [who, d.perp] }).catch(() => 0n),
   ]);
-  const mmOfImBps = BigInt(params[2]);
-  const rows = await Promise.all(markets.map(async m => {
-    const args = [m.id, who] as const;
-    const a = await pub().readContract({ ...contract, functionName: 'getAccount', args });
-    if (!a.size && !a.collateral) return null;
-    const [trigger, fundingAccrued] = await Promise.all([
-      pub().readContract({ ...contract, functionName: 'getTrigger', args }),
-      pub().readContract({ ...contract, functionName: 'pendingFunding', args }),
+  const { collateral, equity, initialMargin, maintenanceMargin, available } = account;
+  const rows = await Promise.all(account.openMarkets.map(async id => {
+    const args = [id, who] as const;
+    const [m, a, trigger] = await Promise.all([
+      client.readContract({ ...contract, functionName: 'getMarket', args: [id] }),
+      client.readContract({ ...contract, functionName: 'getAccount', args }),
+      client.readContract({ ...contract, functionName: 'getTrigger', args }),
     ]);
     const absSize = a.size < 0n ? -a.size : a.size;
     const notional = absSize * m.mark / WAD;
-    // Solve equity(price) = maintenance(price), keeping collateral and leverage fixed.
-    const numerator = (a.size * a.entry - a.collateral * WAD) * m.maxLeverageBps;
-    const denominator = a.size * m.maxLeverageBps - absSize * mmOfImBps;
-    const threshold = denominator ? numerator / denominator : null;
-    return {
-      market: m.name, side: a.size > 0n ? 'long' : a.size < 0n ? 'short' : 'flat', size: a.size, notional, entry: a.entry,
-      mark: m.mark, index: m.index, margin: a.collateral, equity: a.equity, unrealizedPnl: a.equity - a.collateral,
-      initialMargin: a.initialMargin, maintenanceMargin: a.maintenanceMargin,
-      estimatedLiquidationPrice: threshold !== null && threshold > 0n ? threshold : null,
-      leverageWad: a.equity > 0n ? notional * WAD / a.equity : null, liquidatable: a.liquidatable, fundingAccrued, trigger,
+    // Hold funding and every other position fixed. Only this position's PnL and maintenance vary.
+    const fixedEquity = equity - a.unrealizedPnl;
+    const otherMaintenance = maintenanceMargin - a.maintenanceMargin;
+    const numerator = (a.size * a.entry + (otherMaintenance - fixedEquity) * WAD) * m.maxLeverageBps;
+    const denominator = a.size * m.maxLeverageBps - absSize * BigInt(params[2]);
+    const threshold = denominator !== 0n ? numerator / denominator : null;
+    const fresh = m.index > 0n && block.timestamp <= m.indexUpdatedAt + params[12];
+    const position = {
+      market: m.name, side: a.size > 0n ? 'long' : 'short', size: a.size.toString(), notional: notional.toString(),
+      entry: a.entry.toString(), mark: m.mark.toString(), index: m.index.toString(), unrealizedPnl: a.unrealizedPnl.toString(),
+      initialMargin: a.initialMargin.toString(), maintenanceMargin: a.maintenanceMargin.toString(),
+      estimatedLiquidationPrice: threshold !== null && threshold > 0n ? threshold.toString() : null,
+      leverageWad: equity > 0n ? (notional * WAD / equity).toString() : null,
+      liquidatable: a.liquidatable, fundingAccrued: a.pendingFunding.toString(),
+      trigger: { takeProfit: trigger.takeProfit.toString(), stopLoss: trigger.stopLoss.toString() },
     };
+    return { fresh, position };
   }));
-  return { address: who, blockNumber, walletUsdc, allowance, markets: rows.filter(row => row !== null) };
+  const withdrawable = collateral > 0n && rows.every(row => row.fresh) ? (available < collateral ? available : collateral) : 0n;
+  return {
+    address: who, blockNumber: blockNumber.toString(), walletUsdc: walletUsdc.toString(), allowance: allowance.toString(),
+    collateral: collateral.toString(), equity: equity.toString(), initialMargin: initialMargin.toString(),
+    maintenanceMargin: maintenanceMargin.toString(), available: available.toString(), withdrawable: withdrawable.toString(),
+    markets: rows.map(row => row.position),
+  };
 }

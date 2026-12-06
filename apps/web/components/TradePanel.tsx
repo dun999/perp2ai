@@ -75,9 +75,8 @@ export function WalletBox({ acct, reload }: { acct: Account | null; reload: () =
 const amt = (n: number) => `${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`;
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
-/** Deposit or withdraw margin for one market, in a floating card. Balances come from the wallet and the market. */
-function TransferCard({ market, acct, onClose, reload }: {
-  market: string;
+/** Deposit or withdraw account margin in a floating card. One balance backs every market. */
+function TransferCard({ acct, onClose, reload }: {
   acct: Account | null;
   onClose: () => void;
   reload: () => void;
@@ -87,7 +86,6 @@ function TransferCard({ market, acct, onClose, reload }: {
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const pos = acct?.markets.find((p) => p.market === market) ?? null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
@@ -103,16 +101,13 @@ function TransferCard({ market, acct, onClose, reload }: {
     };
   }, []);
 
-  const margin = BigInt(pos?.margin ?? '0');
-  const open = !!pos && BigInt(pos.size) !== 0n;
-  // with a position open, the margin above what the position needs can leave (2% kept for price moves)
-  const free = open ? ((BigInt(pos!.equity) - BigInt(pos!.initialMargin)) * 98n) / 100n : margin;
-  const maxBase = !acct ? null : mode === 'deposit' ? BigInt(acct.walletUsdc) : free < 0n ? 0n : free < margin ? free : margin;
+  const open = !!acct && acct.markets.some((p) => BigInt(p.size) !== 0n);
+  const maxBase = !acct ? null : BigInt(mode === 'deposit' ? acct.walletUsdc : acct.withdrawable);
   const max = maxBase === null ? null : Number(maxBase) / 1e6;
   const n = toBase(amount);
 
-  const notional = pos ? fromBase(pos.notional) : 0;
-  const equity = pos ? fromBase(pos.equity) : 0;
+  const notional = acct ? acct.markets.reduce((t, p) => t + fromBase(p.notional), 0) : 0;
+  const equity = acct ? fromBase(acct.equity) : 0;
   const equityAfter = equity + (mode === 'deposit' ? 1 : -1) * (Number(n) / 1e6);
   const lev = (e: number) => (e > 0 ? `${(notional / e).toFixed(2)}×` : '–');
 
@@ -135,10 +130,10 @@ function TransferCard({ market, acct, onClose, reload }: {
     try {
       if (n <= 0n) throw new Error('Enter an amount');
       if (mode === 'deposit') {
-        const r = await post<{ transactions: Tx[] }>('/tx/deposit', { market, amount: n.toString(), from: w.address });
+        const r = await post<{ transactions: Tx[] }>('/tx/deposit', { amount: n.toString(), from: w.address });
         for (const tx of r.transactions) await w.send(tx);
       } else {
-        const r = await post<{ transaction: Tx }>('/tx/withdraw', { market, amount: n.toString() });
+        const r = await post<{ transaction: Tx }>('/tx/withdraw', { amount: n.toString() });
         await w.send(r.transaction);
       }
       setMsg({ ok: true, text: `${mode === 'deposit' ? 'Deposited' : 'Withdrew'} ${amt(Number(n) / 1e6)}.` });
@@ -173,8 +168,7 @@ function TransferCard({ market, acct, onClose, reload }: {
         </div>
 
         <div className={s.tRows}>
-          <div><span>Market</span><span>{market}</span></div>
-          <div><span>Margin</span><span>{acct ? amt(Number(margin) / 1e6) : '…'}</span></div>
+          <div><span>Margin</span><span>{acct ? amt(equity) : '…'}</span></div>
           <div><span>{mode === 'deposit' ? 'Deposit from' : 'Withdraw to'}</span><span>{w.address ? short(w.address) : '…'}</span></div>
           <div>
             <span>{mode === 'deposit' ? 'Available to deposit' : 'Available to withdraw'}</span>
@@ -218,7 +212,7 @@ function TransferCard({ market, acct, onClose, reload }: {
 }
 
 /** Deposit beside the wallet button in the top bar. Always clickable; it connects the wallet first if needed. */
-export function DepositButton({ market, acct, reload }: { market: string; acct: Account | null; reload: () => void }) {
+export function DepositButton({ acct, reload }: { acct: Account | null; reload: () => void }) {
   const w = useWallet();
   const [open, setOpen] = useState(false);
   const click = async () => {
@@ -237,7 +231,7 @@ export function DepositButton({ market, acct, reload }: { market: string; acct: 
       <button className="appbar-deposit" onClick={click}>
         Deposit
       </button>
-      {open && <TransferCard market={market} acct={acct} onClose={() => setOpen(false)} reload={reload} />}
+      {open && <TransferCard acct={acct} onClose={() => setOpen(false)} reload={reload} />}
     </>
   );
 }
@@ -266,10 +260,10 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
   }, [quote, quoteAt, now]);
 
   const pos = acct?.markets.find((p) => p.market === market.name) ?? null;
-  const margin = pos ? fromBase(pos.margin) : 0;
-  const equity = pos ? fromBase(pos.equity) : 0;
+  const available = acct ? fromBase(acct.available) : 0;
+  const equity = acct ? fromBase(acct.equity) : 0;
   const held = pos ? fromBase(pos.notional) : 0;
-  const maxSize = Math.max(0, equity * market.maxLeverage * 0.95 - held);
+  const maxSize = Math.max(0, available * market.maxLeverage * 0.95);
   const sizeUsd = Number(size) || 0;
   const leverageAfter = equity > 0 ? (held + sizeUsd) / equity : 0;
 
@@ -381,13 +375,13 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
 
       <div className={s.sum}>
         <div className={s.obRow}>
-          <span className={s.tip} data-tip="Your margin in this market. Add more with Deposit at the top.">
+          <span className={s.tip} data-tip="Margin not yet used by your positions. Add more with Deposit at the top.">
             Available to trade
           </span>
-          <span className={s.num}>{acct ? usd(margin, 2) : '–'}</span>
+          <span className={s.num}>{acct ? usd(available, 2) : '–'}</span>
         </div>
         <div className={s.obRow}>
-          <span className={s.tip} data-tip="Your position value divided by your margin, after this order.">
+          <span className={s.tip} data-tip="Your position value in this market divided by your account margin, after this order.">
             Leverage
           </span>
           <span className={leverageAfter > market.maxLeverage ? s.down : s.num}>

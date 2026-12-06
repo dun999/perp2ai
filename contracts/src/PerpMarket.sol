@@ -7,6 +7,7 @@ import {EIP712} from "@openzeppelin/contracts/utils/cryptography/EIP712.sol";
 import {ECDSA} from "@openzeppelin/contracts/utils/cryptography/ECDSA.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
 import {SafeCast} from "@openzeppelin/contracts/utils/math/SafeCast.sol";
 
 import {IndexOracle} from "./IndexOracle.sol";
@@ -29,10 +30,14 @@ import {IHederaScheduleService} from "./interfaces/IHederaScheduleService.sol";
 ///  - Liquidator agents close unhealthy accounts for a fee; a HIP-1215 scheduled health check is the
 ///    backstop if every bot is offline. Positions taken over go to the market's insurance account.
 contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
+    using EnumerableSet for EnumerableSet.Bytes32Set;
     using SafeERC20 for IERC20;
     using SafeCast for uint256;
     using SafeCast for int256;
 
+    uint256 public constant MAX_OPEN_MARKETS = 8;
+    /// @notice Open interest per side is never capped below this much notional (USDC).
+    uint256 public minOiCap;
     uint256 internal constant WAD = 1e18;
     uint256 internal constant BPS = 10_000;
     address internal constant HSS = address(0x16b);
@@ -68,7 +73,6 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     }
 
     struct Account {
-        int256 collateral;
         int256 size;
         uint256 entry;
         int256 fundingSnap;
@@ -117,14 +121,26 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     }
 
     struct AccountView {
-        int256 collateral;
         int256 size;
         uint256 entry;
-        int256 equity;
+        int256 unrealizedPnl;
+        int256 pendingFunding; // signed change to collateral
         uint256 initialMargin;
         uint256 maintenanceMargin;
         bool liquidatable;
     }
+
+    struct MarginAccountView {
+        int256 collateral;
+        int256 equity;
+        uint256 initialMargin;
+        uint256 maintenanceMargin;
+        uint256 available;
+        bytes32[] openMarkets;
+    }
+
+    mapping(address => int256) internal _collateral;
+    mapping(address => EnumerableSet.Bytes32Set) internal _openMarkets;
 
     IERC20 public immutable usdc;
     IndexOracle public immutable oracle;
@@ -151,8 +167,8 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     event MarketListed(bytes32 indexed market, string name, address indexed lister);
     event Sponsored(bytes32 indexed market, bool sponsored);
     event MakerRegistered(address indexed maker, string ensName);
-    event Deposit(bytes32 indexed market, address indexed account, uint256 amount);
-    event Withdraw(bytes32 indexed market, address indexed account, uint256 amount);
+    event Deposit(address indexed account, uint256 amount);
+    event Withdraw(address indexed account, uint256 amount);
     event Trade(
         bytes32 indexed market,
         address indexed taker,
@@ -171,6 +187,7 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     event HealthCheckScheduled(bytes32 indexed market, uint256 at, address schedule);
     event HealthCheckScheduleFailed(bytes32 indexed market, int64 responseCode);
     event ParamsSet(Params params);
+    event MinOiCapSet(uint256 usdcNotional);
 
     error NotListed();
     error AlreadyListed();
@@ -188,6 +205,7 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     error OpenInterestCap();
     error InsiderMustBeShort();
     error InsufficientMargin(address account);
+    error TooManyMarkets();
     error NotLiquidatable();
     error NegativeCollateral();
     error NotAgentOwner();
@@ -214,6 +232,12 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     }
 
     // ================================================================= admin
+
+    /// @notice Open interest per side is never capped below this much notional (USDC).
+    function setMinOiCap(uint256 usdcNotional) external onlyOwner {
+        minOiCap = usdcNotional;
+        emit MinOiCapSet(usdcNotional);
+    }
 
     function setParams(Params calldata p) external onlyOwner {
         require(p.fundingDivisor > 0 && p.volTargetBps > 0 && p.maxLeverageBps >= BPS, "params");
@@ -271,27 +295,18 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
 
     // ================================================================= collateral
 
-    function deposit(bytes32 id, uint256 amount) external nonReentrant {
-        _listed(id);
+    function deposit(uint256 amount) external nonReentrant {
         usdc.safeTransferFrom(msg.sender, address(this), amount);
-        Account storage a = _track(id, msg.sender);
-        a.collateral += amount.toInt256();
-        emit Deposit(id, msg.sender, amount);
+        _collateral[msg.sender] += amount.toInt256();
+        emit Deposit(msg.sender, amount);
     }
 
-    function withdraw(bytes32 id, uint256 amount) external nonReentrant {
-        Market storage m = _listed(id);
-        uint256 idx = _freshIndex(id).revenue;
-        _accrue(id, m, idx);
-        Account storage a = _accounts[id][msg.sender];
-        _settleFunding(m, a);
-        a.collateral -= amount.toInt256();
-        if (a.collateral < 0) revert NegativeCollateral();
-        if (a.size != 0 && _equity(m, a, idx) < _initialMargin(id, m, a, idx).toInt256()) {
-            revert InsufficientMargin(msg.sender);
-        }
+    function withdraw(uint256 amount) external nonReentrant {
+        _collateral[msg.sender] -= amount.toInt256();
+        if (_collateral[msg.sender] < 0) revert NegativeCollateral();
+        _requireInitial(msg.sender);
         usdc.safeTransfer(msg.sender, amount);
-        emit Withdraw(id, msg.sender, amount);
+        emit Withdraw(msg.sender, amount);
     }
 
     // ================================================================= trading
@@ -345,22 +360,21 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
 
         uint256 notional = _abs(q.size) * q.price / WAD;
         uint256 fee = notional * params.takerFeeBps / BPS;
-        _accounts[q.market][q.taker].collateral -= fee.toInt256();
-        _track(q.market, address(this)).collateral += fee.toInt256();
+        _collateral[q.taker] -= fee.toInt256();
+        _collateral[address(this)] += fee.toInt256();
 
-        // No market can be bigger than the agent's own weekly revenue: notional longOI * R <= R per side,
-        // which is longOI <= 1 unit (scaled by oiCapBps). Longs and shorts always match.
-        if (m.longOI > oiBefore && m.longOI * BPS > WAD * params.oiCapBps) revert OpenInterestCap();
+        // Open interest per side stays within oiCapBps of the agent's revenue, or minOiCap of notional
+        // when that is larger. Longs and shorts always match.
+        if (m.longOI > oiBefore && m.longOI > _oiCapSize(idx)) revert OpenInterestCap();
 
         address insider = oracle.ownerOf(q.market);
         if (insider != address(0) && (q.taker == insider || q.maker == insider)) {
             if (_accounts[q.market][insider].size > 0) revert InsiderMustBeShort();
         }
 
-        _requireInitial(q.market, m, q.taker, idx);
-        _requireInitial(q.market, m, q.maker, idx);
-
         m.mark = (m.mark * (BPS - params.markAlphaBps) + q.price * params.markAlphaBps) / BPS;
+        _requireInitial(q.taker);
+        _requireInitial(q.maker);
         emit Trade(q.market, q.taker, q.maker, q.size, q.price, fee, m.mark);
     }
 
@@ -376,9 +390,10 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         Market storage m = _listed(id);
         uint256 idx = _freshIndex(id).revenue;
         _accrue(id, m, idx);
-        Account storage a = _accounts[id][account];
-        _settleFunding(m, a);
-        if (account == address(this) || !_isLiquidatable(id, m, a, idx)) revert NotLiquidatable();
+        if (account == address(this) || _accounts[id][account].size == 0) revert NotLiquidatable();
+        (MarginAccountView memory v, bool fresh) = _marginAccount(account);
+        if (!fresh) revert StaleIndex();
+        if (v.equity >= v.maintenanceMargin.toInt256()) revert NotLiquidatable();
         _liquidate(id, m, account, msg.sender, idx);
     }
 
@@ -400,8 +415,10 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
                 address who = list[cursor++];
                 if (who == address(this)) continue;
                 Account storage a = _accounts[id][who];
-                _settleFunding(m, a);
-                if (_isLiquidatable(id, m, a, idx)) {
+                if (a.size == 0) continue;
+                _settleFunding(m, a, who);
+                (MarginAccountView memory v, bool fresh) = _marginAccount(who);
+                if (fresh && v.equity < v.maintenanceMargin.toInt256()) {
                     _liquidate(id, m, who, address(0), idx);
                     liquidated++;
                 }
@@ -459,9 +476,9 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         v.mark = m.mark;
         v.longOI = m.longOI;
         v.shortOI = m.shortOI;
-        v.oiCapNotional = ix.revenue * params.oiCapBps / BPS;
+        v.oiCapNotional = ix.revenue == 0 ? 0 : _oiCapSize(ix.revenue) * ix.revenue / WAD;
         v.maxLeverageBps = maxLeverageBps(id);
-        v.insurance = _accounts[id][address(this)].collateral;
+        v.insurance = _collateral[address(this)];
         v.badDebt = m.badDebt;
         v.payers = ix.payers;
         v.indexUpdatedAt = ix.updatedAt;
@@ -478,20 +495,47 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     }
 
     function getAccount(bytes32 id, address who) external view returns (AccountView memory v) {
-        Market storage m = _markets[id];
+        v = _positionView(id, who, oracle.getIndex(id));
+        if (who != address(this) && _openMarkets[who].length() != 0) {
+            (MarginAccountView memory account,) = _marginAccount(who);
+            v.liquidatable = account.equity < account.maintenanceMargin.toInt256();
+        }
+    }
+
+    function getMarginAccount(address who) external view returns (MarginAccountView memory v) {
+        (v,) = _marginAccount(who);
+    }
+
+    function _positionView(bytes32 id, address who, IndexOracle.Index memory ix)
+        internal view returns (AccountView memory v)
+    {
         Account memory a = _accounts[id][who];
-        uint256 idx = oracle.getIndex(id).revenue;
-        a.collateral += _pendingFunding(m, a, idx);
-        v.collateral = a.collateral;
+        if (a.size == 0) return v;
+        Market storage m = _markets[id];
+        uint256 px = _marginPrice(m, ix.revenue);
         v.size = a.size;
         v.entry = a.entry;
-        if (idx == 0) return v;
-        uint256 px = _marginPrice(m, idx);
-        v.equity = a.collateral + a.size * (px.toInt256() - a.entry.toInt256()) / int256(WAD);
-        uint256 notional = _abs(a.size) * px / WAD;
-        v.initialMargin = notional * BPS / maxLeverageBps(id);
+        v.pendingFunding = _pendingFunding(m, a, ix.revenue);
+        v.unrealizedPnl = a.size * (px.toInt256() - a.entry.toInt256()) / int256(WAD);
+        v.initialMargin = _abs(a.size) * px / WAD * BPS / _maxLeverageBps(ix);
         v.maintenanceMargin = v.initialMargin * params.mmOfImBps / BPS;
-        v.liquidatable = a.size != 0 && v.equity < v.maintenanceMargin.toInt256();
+    }
+
+    function _marginAccount(address who) internal view returns (MarginAccountView memory v, bool fresh) {
+        v.collateral = _collateral[who];
+        v.equity = v.collateral;
+        v.openMarkets = _openMarkets[who].values();
+        fresh = true;
+        for (uint256 i; i < v.openMarkets.length; ++i) {
+            bytes32 id = v.openMarkets[i];
+            IndexOracle.Index memory ix = oracle.getIndex(id);
+            if (!_isFresh(ix)) fresh = false;
+            AccountView memory p = _positionView(id, who, ix);
+            v.equity += p.unrealizedPnl + p.pendingFunding;
+            v.initialMargin += p.initialMargin;
+            v.maintenanceMargin += p.maintenanceMargin;
+        }
+        if (v.equity > v.initialMargin.toInt256()) v.available = uint256(v.equity) - v.initialMargin;
     }
 
     /// @notice Signed change to collateral from funding since the last account settlement.
@@ -510,7 +554,10 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
 
     /// @notice Leverage follows revenue volatility: steady earners get more, small agents at most 2x.
     function maxLeverageBps(bytes32 id) public view returns (uint256 lev) {
-        IndexOracle.Index memory ix = oracle.getIndex(id);
+        return _maxLeverageBps(oracle.getIndex(id));
+    }
+
+    function _maxLeverageBps(IndexOracle.Index memory ix) internal view returns (uint256 lev) {
         Params memory p = params;
         lev = ix.volBps == 0 ? p.maxLeverageBps : uint256(p.volTargetBps) * BPS / ix.volBps;
         if (lev > p.maxLeverageBps) lev = p.maxLeverageBps;
@@ -527,7 +574,11 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
 
     function _freshIndex(bytes32 id) internal view returns (IndexOracle.Index memory ix) {
         ix = oracle.getIndex(id);
-        if (ix.revenue == 0 || block.timestamp > ix.updatedAt + params.maxIndexAge) revert StaleIndex();
+        if (!_isFresh(ix)) revert StaleIndex();
+    }
+
+    function _isFresh(IndexOracle.Index memory ix) internal view returns (bool) {
+        return ix.revenue != 0 && block.timestamp <= uint256(ix.updatedAt) + params.maxIndexAge;
     }
 
     function _hour() internal view returns (uint64) {
@@ -551,8 +602,8 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         emit FundingAccrued(id, h, prem, m.cumFunding);
     }
 
-    function _settleFunding(Market storage m, Account storage a) internal {
-        if (a.size != 0) a.collateral -= a.size * (m.cumFunding - a.fundingSnap) / int256(WAD);
+    function _settleFunding(Market storage m, Account storage a, address who) internal {
+        if (a.size != 0) _collateral[who] -= a.size * (m.cumFunding - a.fundingSnap) / int256(WAD);
         a.fundingSnap = m.cumFunding;
     }
 
@@ -567,7 +618,7 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
 
     function _apply(bytes32 id, Market storage m, address who, int256 delta, uint256 price) internal {
         Account storage a = _track(id, who);
-        _settleFunding(m, a);
+        _settleFunding(m, a, who);
         int256 s = a.size;
         if (s > 0) m.longOI -= uint256(s);
         else m.shortOI -= uint256(-s);
@@ -578,52 +629,40 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         } else {
             uint256 closing = _abs(delta) < _abs(s) ? _abs(delta) : _abs(s);
             int256 pnl = closing.toInt256() * (price.toInt256() - a.entry.toInt256()) / int256(WAD);
-            a.collateral += s > 0 ? pnl : -pnl;
+            _collateral[who] += s > 0 ? pnl : -pnl;
             if (next == 0) a.entry = 0;
             else if ((next > 0) != (s > 0)) a.entry = price;
         }
         // A reversal also closes the old position and its direction-specific instructions.
         if (s != 0 && (next == 0 || (s > 0) != (next > 0))) delete _triggers[id][who];
+        if (s == 0) {
+            // the insurance account takes over liquidated positions in any number of markets
+            if (who != address(this) && _openMarkets[who].length() >= MAX_OPEN_MARKETS) revert TooManyMarkets();
+            _openMarkets[who].add(id);
+        } else if (next == 0) {
+            _openMarkets[who].remove(id);
+        }
         a.size = next;
 
         if (next > 0) m.longOI += uint256(next);
         else m.shortOI += uint256(-next);
     }
 
+    /// @dev The open-interest cap in size units (WAD = one day of revenue) at index `idx`.
+    function _oiCapSize(uint256 idx) internal view returns (uint256 cap) {
+        cap = WAD * params.oiCapBps / BPS;
+        uint256 floor = minOiCap * WAD / idx;
+        if (floor > cap) cap = floor;
+    }
+
     function _marginPrice(Market storage m, uint256 idx) internal view returns (uint256) {
         return uint256(idx.toInt256() + _premium(m.mark, idx));
     }
 
-    function _equity(Market storage m, Account storage a, uint256 idx) internal view returns (int256) {
-        int256 px = _marginPrice(m, idx).toInt256();
-        return a.collateral + a.size * (px - a.entry.toInt256()) / int256(WAD);
-    }
-
-    function _initialMargin(bytes32 id, Market storage m, Account storage a, uint256 idx)
-        internal
-        view
-        returns (uint256)
-    {
-        return _abs(a.size) * _marginPrice(m, idx) / WAD * BPS / maxLeverageBps(id);
-    }
-
-    function _isLiquidatable(bytes32 id, Market storage m, Account storage a, uint256 idx)
-        internal
-        view
-        returns (bool)
-    {
-        if (a.size == 0) return false;
-        uint256 mm = _initialMargin(id, m, a, idx) * params.mmOfImBps / BPS;
-        return _equity(m, a, idx) < mm.toInt256();
-    }
-
-    function _requireInitial(bytes32 id, Market storage m, address who, uint256 idx) internal view {
-        Account storage a = _accounts[id][who];
-        if (a.size == 0) {
-            if (a.collateral < 0) revert InsufficientMargin(who);
-            return;
-        }
-        if (_equity(m, a, idx) < _initialMargin(id, m, a, idx).toInt256()) revert InsufficientMargin(who);
+    function _requireInitial(address who) internal view {
+        (MarginAccountView memory v, bool fresh) = _marginAccount(who);
+        if (!fresh) revert StaleIndex();
+        if (v.equity < v.initialMargin.toInt256()) revert InsufficientMargin(who);
     }
 
     /// @dev Moves the position to the insurance account at the margin price, charges the liquidation
@@ -635,17 +674,17 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         _apply(id, m, who, -size, px);
         _apply(id, m, address(this), size, px);
 
-        Account storage ins = _accounts[id][address(this)];
+        int256 collateral = _collateral[who];
         uint256 fee = _abs(size) * px / WAD * params.liqFeeBps / BPS;
-        uint256 paid = a.collateral > 0 ? (fee < uint256(a.collateral) ? fee : uint256(a.collateral)) : 0;
-        a.collateral -= paid.toInt256();
+        uint256 paid = collateral > 0 ? (fee < uint256(collateral) ? fee : uint256(collateral)) : 0;
+        _collateral[who] = collateral - paid.toInt256();
         uint256 keeperCut = keeper == address(0) ? 0 : paid / 2;
-        ins.collateral += (paid - keeperCut).toInt256();
+        _collateral[address(this)] += (paid - keeperCut).toInt256();
 
-        if (a.collateral < 0) {
-            uint256 shortfall = uint256(-a.collateral);
-            a.collateral = 0;
-            ins.collateral -= shortfall.toInt256();
+        if (collateral < 0 && _openMarkets[who].length() == 0) {
+            uint256 shortfall = uint256(-collateral);
+            _collateral[who] = 0;
+            _collateral[address(this)] -= shortfall.toInt256();
             m.badDebt += shortfall;
             emit BadDebt(id, who, shortfall);
         }
