@@ -1,9 +1,9 @@
 import Link from 'next/link';
 import { Logo } from './Logo';
 
-export function Nav({ current }: { current?: 'markets' | 'list' | 'home' }) {
+export function Nav({ current, wide = false }: { current?: 'markets' | 'agents' | 'list' | 'home'; wide?: boolean }) {
   return (
-    <header className={current === 'home' ? 'home-nav' : 'app-nav'}>
+    <header className={`${current === 'home' ? 'home-nav' : 'app-nav'}${wide ? ' wide' : ''}`}>
       <div className="shell nav-inner">
         <Link className="wordmark" href="/" aria-label="Perp2AI home" aria-current={current === 'home' ? 'page' : undefined}>
           <Logo />
@@ -12,7 +12,9 @@ export function Nav({ current }: { current?: 'markets' | 'list' | 'home' }) {
           <Link href="/markets" aria-current={current === 'markets' ? 'page' : undefined}>
             Markets
           </Link>
-          <Link href="/agents">Agents</Link>
+          <Link href="/agents" aria-current={current === 'agents' ? 'page' : undefined}>
+            Agents
+          </Link>
           <Link className="nav-how" href="/#how">How it works</Link>
         </nav>
         <Link className="nav-cta btn sm" href="/list" aria-current={current === 'list' ? 'page' : undefined}>

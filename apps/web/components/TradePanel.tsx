@@ -1,39 +1,49 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
-import { maxUint256, parseUnits, type Abi } from 'viem';
-import { mockUsdcAbi, perpMarketAbi } from '@perp2ai/core';
+import { useEffect, useState } from 'react';
 import { errText, useWallet } from './Wallet';
-import { pct, units, usd } from '@/lib/fmt';
-import type { AccountDTO, MarketDTO, QuoteDTO } from '@/lib/types';
+import { usd } from '@/lib/fmt';
+import type { MarketDTO } from '@/lib/types';
+import { fromBase, post, toBase, type Account, type QuoteResult, type Tx } from './terminal/trading';
+import s from './terminal/term.module.css';
 
-const toWad = (n: number) => BigInt(Math.round(n * 1e6)) * 10n ** 12n;
+const PCTS = [10, 25, 50, 100];
+/** Seconds a price is offered before asking again; makers sign quotes for longer than this. */
+const PRICE_LIFE = 60;
 
-/** `bare` drops the panel's own heading when the host already labels it (the terminal ticket). */
-export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; demo: boolean; bare?: boolean }) {
+/** The order box. A person trades through the same /api/v1 calls an agent makes, then signs in their wallet. */
+export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; demo: boolean; acct: Account | null; reload: () => void }) {
   const w = useWallet();
-  const title = bare ? null : <h2>Trade</h2>;
-  const [acct, setAcct] = useState<AccountDTO | null>(null);
   const [side, setSide] = useState<'long' | 'short'>('long');
-  const [size, setSize] = useState(0.05);
-  const [deposit, setDeposit] = useState('1000');
-  const [withdraw, setWithdraw] = useState('');
-  const [quotes, setQuotes] = useState<QuoteDTO[]>([]);
-  const [failures, setFailures] = useState<{ maker: string; error: string }[]>([]);
+  const [size, setSize] = useState('');
+  const [withTpsl, setWithTpsl] = useState(false);
+  const [tp, setTp] = useState('');
+  const [sl, setSl] = useState('');
+  const [marginForm, setMarginForm] = useState<'add' | 'withdraw' | null>(null);
+  const [amount, setAmount] = useState('');
+  const [quote, setQuote] = useState<QuoteResult | null>(null);
+  const [quoteAt, setQuoteAt] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const refresh = useCallback(async () => {
-    if (!w.address) return;
-    const r = await fetch(`/api/account?market=${market.id}&address=${w.address}`, { cache: 'no-store' });
-    if (r.ok) setAcct(await r.json());
-  }, [w.address, market.id]);
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
 
   useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, 3000);
+    const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(id);
-  }, [refresh]);
+  }, []);
+  // a price is offered for a short while, then the person asks again
+  useEffect(() => {
+    if (quote && now - quoteAt >= PRICE_LIFE) setQuote(null);
+  }, [quote, quoteAt, now]);
+
+  const pos = acct?.markets.find((p) => p.market === market.name) ?? null;
+  const margin = pos ? fromBase(pos.margin) : 0;
+  const equity = pos ? fromBase(pos.equity) : 0;
+  const wallet = acct ? fromBase(acct.walletUsdc) : 0;
+  const held = pos ? fromBase(pos.notional) : 0;
+  const maxSize = Math.max(0, equity * market.maxLeverage * 0.95 - held);
+  const sizeUsd = Number(size) || 0;
+  const leverageAfter = equity > 0 ? (held + sizeUsd) / equity : 0;
 
   const run = async (label: string, fn: () => Promise<string | void>) => {
     setBusy(label);
@@ -41,96 +51,78 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
     try {
       const text = await fn();
       if (text) setMsg({ ok: true, text });
-      await refresh();
+      reload();
     } catch (e) {
       setMsg({ ok: false, text: errText(e) });
     } finally {
       setBusy(null);
     }
   };
+  const sendAll = async (txs: Tx[]) => {
+    for (const tx of txs) await w.send(tx);
+  };
 
-  if (demo || !w.cfg.perp || !w.cfg.usdc) {
-    return (
-      <>
-        {title}
-        <p className="muted">Trading is off on sample data.</p>
-      </>
-    );
+  if (demo || !w.cfg.perp) {
+    return <p className={s.note}>Trading is off on sample data.</p>;
   }
-  const perp = w.cfg.perp;
-  const usdcAddr = w.cfg.usdc;
 
   if (!w.address) {
     return (
-      <>
-        {title}
-        <p className="muted">Go long if you expect this agent to earn more than the mark price, short if you expect less.</p>
+      <div className={s.ob}>
+        <p className={s.obIntro}>Go long if you expect this agent to earn more than the mark price, short if you expect less.</p>
+        <button className="btn block" onClick={() => run('connect', w.connectBrowser)}>
+          Connect wallet
+        </button>
         {w.cfg.local && (
-          <button className="btn block" onClick={w.connectLocal}>
+          <button className="btn quiet block" onClick={w.connectLocal}>
             Use local test wallet
           </button>
         )}
-        <button className="btn quiet block" onClick={() => run('connect', w.connectBrowser)}>
-          Connect browser wallet
-        </button>
         {msg && <p className={`msg ${msg.ok ? 'ok' : 'err'}`}>{msg.text}</p>}
-      </>
+      </div>
     );
   }
 
-  const index = Number(market.index) / 1e6;
-  const pos = acct ? Number(acct.size) / 1e18 : 0;
-  const equity = acct ? Number(acct.equity) / 1e6 : 0;
-  const maxUnits = Math.max(0.01, Math.min(1, (Math.max(equity, 0) * market.maxLeverage * 0.95) / Math.max(index, 1)));
-  const signed = side === 'long' ? size : -size;
-  const best = quotes[0];
-
-  const getQuotes = (sz: number) =>
-    run('quotes', async () => {
-      setQuotes([]);
-      setFailures([]);
-      const r = await fetch('/api/quotes', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ market: market.name, size: toWad(sz).toString(), taker: w.address }),
-      });
-      const body = await r.json();
-      if (!r.ok) throw new Error(body.error ?? 'quote request failed');
-      const qs = (body.quotes as QuoteDTO[]).sort((a, b) => {
-        const d = BigInt(a.quote.price) - BigInt(b.quote.price);
-        return (sz > 0 ? 1 : -1) * (d > 0n ? 1 : d < 0n ? -1 : 0);
-      });
-      setQuotes(qs);
-      setFailures(body.failures ?? []);
-      if (!qs.length) throw new Error('No maker quoted this size');
+  const getPrice = () =>
+    run('quote', async () => {
+      if (sizeUsd <= 0) throw new Error('Enter a size');
+      if (margin <= 0) throw new Error('Add margin first');
+      const q = await post<QuoteResult>('/orders/quote', { market: market.name, side, usd: toBase(size).toString(), taker: w.address });
+      setQuoteAt(Math.floor(Date.now() / 1000));
+      setQuote(q);
     });
 
-  const trade = (q: QuoteDTO) =>
+  const confirm = (q: QuoteResult) =>
     run('trade', async () => {
-      const quote = { ...q.quote, size: BigInt(q.quote.size), price: BigInt(q.quote.price), expiry: BigInt(q.quote.expiry), nonce: BigInt(q.quote.nonce) };
-      const hash = await w.write({ address: perp, abi: perpMarketAbi as Abi, functionName: 'trade', args: [quote, q.signature] });
-      setQuotes([]);
-      return `Filled ${units(q.quote.size.replace('-', ''))} at ${usd(q.quote.price)} from ${q.maker.name}. ${hash.slice(0, 10)}…`;
-    });
-
-  const doDeposit = () =>
-    run('deposit', async () => {
-      const amount = parseUnits(deposit || '0', 6);
-      if (amount <= 0n) throw new Error('Enter an amount');
-      if (!acct || BigInt(acct.allowance) < amount) {
-        await w.write({ address: usdcAddr, abi: mockUsdcAbi as Abi, functionName: 'approve', args: [perp, maxUint256] });
+      await w.send(q.transaction);
+      setQuote(null);
+      let done = `${side === 'long' ? 'Long' : 'Short'} ${usd(sizeUsd, 2)} filled at ${usd(q.quote.price, 2)}.`;
+      if (withTpsl && (tp || sl)) {
+        setBusy('tpsl');
+        const r = await post<{ transaction: Tx }>('/tx/tpsl', { market: market.name, takeProfit: toBase(tp).toString(), stopLoss: toBase(sl).toString(), from: w.address });
+        await w.send(r.transaction);
+        done += ' Take profit / stop loss set.';
       }
-      await w.write({ address: perp, abi: perpMarketAbi as Abi, functionName: 'deposit', args: [market.id, amount] });
-      return `Deposited ${usd(amount)} margin`;
+      setSize('');
+      return done;
     });
 
-  const doWithdraw = () =>
-    run('withdraw', async () => {
-      const amount = parseUnits(withdraw || '0', 6);
-      if (amount <= 0n) throw new Error('Enter an amount');
-      await w.write({ address: perp, abi: perpMarketAbi as Abi, functionName: 'withdraw', args: [market.id, amount] });
-      setWithdraw('');
-      return `Withdrew ${usd(amount)}`;
+  const moveMargin = (mode: 'add' | 'withdraw') =>
+    run('margin', async () => {
+      const n = toBase(amount);
+      if (n <= 0n) throw new Error('Enter an amount');
+      if (mode === 'add' && acct && n > BigInt(acct.walletUsdc)) throw new Error(`Your wallet has ${usd(wallet, 2)} USDC. Get test USDC first, or add less.`);
+      if (mode === 'withdraw' && n > BigInt(pos?.margin ?? '0')) throw new Error(`You can withdraw up to ${usd(margin, 2)}.`);
+      if (mode === 'add') {
+        const r = await post<{ transactions: Tx[] }>('/tx/deposit', { market: market.name, amount: n.toString(), from: w.address });
+        await sendAll(r.transactions);
+      } else {
+        const r = await post<{ transaction: Tx }>('/tx/withdraw', { market: market.name, amount: n.toString() });
+        await w.send(r.transaction);
+      }
+      setAmount('');
+      setMarginForm(null);
+      return `${mode === 'add' ? 'Added' : 'Withdrew'} ${usd(Number(n) / 1e6, 2)}.`;
     });
 
   const faucet = () =>
@@ -138,161 +130,138 @@ export function TradePanel({ market, demo, bare = false }: { market: MarketDTO; 
       const r = await fetch('/api/faucet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address: w.address }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error);
-      return j.message ?? 'Sent test USDC';
+      return j.message ?? 'Sent test USDC.';
     });
 
-  const pnl = acct ? Number(BigInt(acct.equity) - BigInt(acct.collateral)) / 1e6 : 0;
+  const showMarginForm = marginForm ?? (acct && margin <= 0 ? 'add' : null);
+  const left = quote ? PRICE_LIFE - (now - quoteAt) : 0;
 
   return (
-    <>
-      <div className="panel-head">
-        {title ?? <span className="note">Wallet</span>}
-        <button className="btn quiet sm" onClick={w.disconnect} title={w.address}>
-          {w.address.slice(0, 6)}…{w.address.slice(-4)}
-        </button>
-      </div>
-
-      <dl className="kv">
-        <div>
-          <dt>Wallet</dt>
-          <dd>{acct ? usd(acct.walletUsdc, 2) : '…'} USDC</dd>
-        </div>
-        <div>
-          <dt>Margin in this market</dt>
-          <dd>{acct ? usd(acct.collateral, 2) : '…'}</dd>
-        </div>
-      </dl>
-      {w.cfg.faucet && acct && BigInt(acct.walletUsdc) < 100_000_000n && (
-        <button className="btn quiet block" disabled={!!busy} onClick={faucet}>
-          {busy === 'faucet' ? 'Sending…' : w.cfg.local ? 'Get 10,000 test USDC' : 'Get test USDC and gas'}
-        </button>
-      )}
-      <div className="field">
-        <label htmlFor="dep">Deposit margin, USDC</label>
-        <div className="field-row">
-          <input id="dep" className="input" inputMode="decimal" value={deposit} onChange={(e) => setDeposit(e.target.value.replace(/[^\d.]/g, ''))} />
-          <button className="btn quiet" disabled={!!busy} onClick={doDeposit}>
-            {busy === 'deposit' ? '…' : 'Deposit'}
-          </button>
-        </div>
-      </div>
-
+    <div className={s.ob}>
       <div className="seg" role="group" aria-label="Side">
-        <button className="long" aria-pressed={side === 'long'} onClick={() => (setSide('long'), setQuotes([]))}>
+        <button className="long" aria-pressed={side === 'long'} onClick={() => (setSide('long'), setQuote(null))}>
           Long
         </button>
-        <button className="short" aria-pressed={side === 'short'} onClick={() => (setSide('short'), setQuotes([]))}>
+        <button className="short" aria-pressed={side === 'short'} onClick={() => (setSide('short'), setQuote(null))}>
           Short
         </button>
       </div>
-      <div className="control">
-        <div className="control-head">
-          <label htmlFor="size">Size</label>
-          <b>{usd(size * index)}</b>
-        </div>
-        <input
-          id="size"
-          className="range"
-          type="range"
-          min={0.005}
-          max={maxUnits}
-          step={0.005}
-          value={Math.min(size, maxUnits)}
-          onChange={(e) => (setSize(Number(e.target.value)), setQuotes([]))}
-          style={{ ['--fill' as string]: `${(Math.min(size, maxUnits) / maxUnits) * 100}%` } as React.CSSProperties}
-        />
-        <p className="note">{size.toFixed(3)} units. One unit is one week of this agent&apos;s revenue.</p>
-      </div>
-      <button className="btn block" disabled={!!busy || size <= 0} onClick={() => getQuotes(signed)}>
-        {busy === 'quotes' ? 'Asking market makers…' : `Get price to go ${side}`}
-      </button>
 
-      {quotes.length > 0 && (
-        <div className="quotes">
-          {quotes.map((q, i) => (
-            <div key={q.quote.nonce} className={`quote${i === 0 ? ' best' : ''}`}>
-              <b>
-                {q.maker.name} {q.maker.verified && <span className="up" title="ENS address matches the quote signer">✓</span>}
-              </b>
-              <span className="px">{usd(q.quote.price)}</span>
-              <small>
-                {pct((Number(q.quote.price) - Number(market.index)) / Number(market.index), 2)} vs revenue · quote fee {usd(q.fee, 3)}
-              </small>
+      <div className={s.obMargin}>
+        <div className={s.obRow}>
+          <span className={s.tip} data-tip="USDC that backs your position in this market. You can lose up to this amount.">
+            Margin
+          </span>
+          <b>{acct ? usd(margin, 2) : '…'}</b>
+        </div>
+        <div className={s.obRow}>
+          <span>Wallet</span>
+          <span className={s.num}>{acct ? `${usd(wallet, 2)} USDC` : '…'}</span>
+        </div>
+        {showMarginForm ? (
+          <>
+            {margin <= 0 && !marginForm && <p className={s.obHint}>Add margin to start trading. It stays yours and you can withdraw it any time.</p>}
+            <div className={s.obInput}>
+              <input inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Margin amount in USDC" />
+              <span>USDC</span>
             </div>
-          ))}
-          {best && (
-            <button className="btn block" disabled={!!busy} onClick={() => trade(best)}>
-              {busy === 'trade' ? 'Confirming…' : `${side === 'long' ? 'Long' : 'Short'} at ${usd(best.quote.price)}`}
-            </button>
-          )}
+            <div className={marginForm ? s.obPair : undefined}>
+              <button className="btn block" disabled={!!busy} onClick={() => moveMargin(showMarginForm)}>
+                {busy === 'margin' ? 'Confirm in wallet…' : showMarginForm === 'add' ? 'Add margin' : 'Withdraw'}
+              </button>
+              {marginForm && (
+                <button className={`btn ${s.onGrey}`} disabled={!!busy} onClick={() => setMarginForm(null)}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className={s.obLinks}>
+            <button onClick={() => setMarginForm('add')}>Add margin</button>
+            <button onClick={() => setMarginForm('withdraw')}>Withdraw</button>
+          </div>
+        )}
+        {w.cfg.faucet && acct && wallet < 100 && (
+          <button className={`btn block sm ${s.onGrey}`} disabled={!!busy} onClick={faucet}>
+            {busy === 'faucet' ? 'Sending…' : 'Get test USDC'}
+          </button>
+        )}
+      </div>
+
+      <label className={s.obLabel} htmlFor="size">
+        Size
+      </label>
+      <div className={s.obInput}>
+        <input id="size" inputMode="decimal" placeholder="0" value={size} onChange={(e) => (setSize(e.target.value.replace(/[^\d.]/g, '')), setQuote(null))} />
+        <span>USD</span>
+      </div>
+      <div className={s.chips}>
+        {PCTS.map((p) => (
+          <button key={p} disabled={maxSize <= 0} onClick={() => (setSize(((maxSize * p) / 100).toFixed(2)), setQuote(null))}>
+            {p === 100 ? 'Max' : `${p}%`}
+          </button>
+        ))}
+      </div>
+
+      <label className={s.check}>
+        <input type="checkbox" checked={withTpsl} onChange={(e) => setWithTpsl(e.target.checked)} />
+        Take profit / stop loss
+      </label>
+      {withTpsl && (
+        <div className={s.obPair}>
+          <div className={s.obInput}>
+            <input inputMode="decimal" placeholder="Take profit" value={tp} onChange={(e) => setTp(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Take profit price" />
+            <span>$</span>
+          </div>
+          <div className={s.obInput}>
+            <input inputMode="decimal" placeholder="Stop loss" value={sl} onChange={(e) => setSl(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Stop loss price" />
+            <span>$</span>
+          </div>
         </div>
       )}
-      {failures.length > 0 && (
-        <p className="note">
-          {failures.map((f) => (
-            <span key={f.maker}>
-              {f.maker}: {f.error}
-              <br />
-            </span>
-          ))}
-        </p>
+
+      <div className={s.sum}>
+        <div className={s.obRow}>
+          <span className={s.tip} data-tip="Your position value divided by your margin, after this order.">
+            Leverage
+          </span>
+          <span className={leverageAfter > market.maxLeverage ? s.down : s.num}>
+            {leverageAfter ? `${leverageAfter.toFixed(2)}×` : '–'} <small className={s.muted}>max {market.maxLeverage.toFixed(1)}×</small>
+          </span>
+        </div>
+        <div className={s.obRow}>
+          <span>Mark price</span>
+          <span className={s.num}>{usd(market.mark, 2)}</span>
+        </div>
+      </div>
+
+      {quote ? (
+        <div className={s.fill}>
+          <div className={s.obRow}>
+            <span>Your price</span>
+            <b>{usd(quote.quote.price, 2)}</b>
+          </div>
+          <p className={s.note}>
+            Best of {quote.quotes.length} market maker{quote.quotes.length === 1 ? '' : 's'}. Valid for {Math.max(0, left)}s.
+          </p>
+          <button className={`btn block ${side === 'long' ? s.goLong : s.goShort}`} disabled={!!busy} onClick={() => confirm(quote)}>
+            {busy === 'trade' ? 'Confirm in wallet…' : busy === 'tpsl' ? 'Setting take profit / stop loss…' : `${side === 'long' ? 'Long' : 'Short'} ${usd(sizeUsd, 2)} at ${usd(quote.quote.price, 2)}`}
+          </button>
+        </div>
+      ) : (
+        <button className="btn block" disabled={!!busy || sizeUsd <= 0} onClick={getPrice}>
+          {busy === 'quote' ? 'Asking market makers…' : `Get price to go ${side}`}
+        </button>
       )}
       {msg && <p className={`msg ${msg.ok ? 'ok' : 'err'}`}>{msg.text}</p>}
 
-      {acct && acct.size !== '0' && (
-        <>
-          <h2>Your position</h2>
-          <dl className="kv">
-            <div>
-              <dt>Size</dt>
-              <dd className={pos > 0 ? 'up' : 'down'}>
-                {pos > 0 ? 'Long' : 'Short'} {Math.abs(pos).toFixed(3)}
-              </dd>
-            </div>
-            <div>
-              <dt>Entry</dt>
-              <dd>{usd(acct.entry)}</dd>
-            </div>
-            <div>
-              <dt>Unrealised PnL</dt>
-              <dd className={pnl >= 0 ? 'up' : 'down'}>{usd(pnl, 2)}</dd>
-            </div>
-            <div>
-              <dt>Equity / maintenance</dt>
-              <dd>
-                {usd(acct.equity, 2)} / {usd(acct.maintenanceMargin, 2)}
-              </dd>
-            </div>
-            <div>
-              <dt>Health</dt>
-              <dd className={acct.liquidatable ? 'down' : 'up'}>{acct.liquidatable ? 'Liquidatable' : 'Healthy'}</dd>
-            </div>
-          </dl>
-          <button
-            className="btn quiet block"
-            disabled={!!busy}
-            onClick={() => {
-              const close = -pos;
-              setSide(close > 0 ? 'long' : 'short');
-              setSize(Math.abs(close));
-              getQuotes(Math.round(close * 1e6) / 1e6);
-            }}
-          >
-            Close position
-          </button>
-        </>
-      )}
-
-      <div className="field">
-        <label htmlFor="wd">Withdraw margin, USDC</label>
-        <div className="field-row">
-          <input id="wd" className="input" inputMode="decimal" placeholder="0" value={withdraw} onChange={(e) => setWithdraw(e.target.value.replace(/[^\d.]/g, ''))} />
-          <button className="btn quiet" disabled={!!busy} onClick={doWithdraw}>
-            {busy === 'withdraw' ? '…' : 'Withdraw'}
-          </button>
-        </div>
+      <div className={s.obFoot}>
+        <span>Prices come from market-maker agents. You sign every step in your wallet.</span>
+        <button onClick={w.disconnect} title={w.address}>
+          {w.address.slice(0, 6)}…{w.address.slice(-4)} · Disconnect
+        </button>
       </div>
-      <p className="note">Prices come from market-maker agents. You sign the trade in your wallet.</p>
-    </>
+    </div>
   );
 }

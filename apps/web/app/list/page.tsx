@@ -1,6 +1,5 @@
 import type { Metadata } from 'next';
 import { Nav } from '@/components/Nav';
-import { Footer } from '@/components/Footer';
 import { ListChecker } from '@/components/ListChecker';
 import { RECORDS } from '@perp2ai/core';
 
@@ -39,7 +38,6 @@ export default function ListPage() {
           </div>
         </dl>
       </main>
-      <Footer />
     </>
   );
 }
