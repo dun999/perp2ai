@@ -24,7 +24,7 @@ import {
   nodeOf,
   perpMarketAbi,
   registeredAgents,
-  registrationTypedData,
+  registrationTypedData, updateTextsTypedData, ensIdentityKey, identityHint,
   submitRegistration,
   tradeHistory,
   validLabel,
@@ -32,6 +32,7 @@ import {
   type RevenueSource,
 } from '@perp2ai/core';
 import { loadEnsDeployment } from '@perp2ai/core/deploy';
+import { identityProfile } from './identity';
 import { ApiError } from './api';
 import { CHAIN_ID, IS_LOCAL, RPC_URL, deployment, getMarkets, names, pub } from './server';
 
@@ -222,6 +223,7 @@ export async function eligibility(name: string) {
   const maxAge = Number(params[12]);
   const age = Number(block.timestamp) - Number(ix.updatedAt);
   const checks = [
+    { label: 'Verified agent identity (ERC-8004 + ENS)', ok: ix.agentId > 0n, detail: ix.agentId ? `attested agent ${ix.agentId}` : 'awaiting two-way identity attestation' },
     { label: 'Payment address in ENS', ok: !!addr, detail: addr ?? 'no addr record' },
     { label: 'Indexers report revenue', ok: ix.revenue > 0n && age <= maxAge, detail: ix.revenue > 0n ? `$${(Number(ix.revenue) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 0 })} this week` : 'no report yet' },
     { label: `At least ${minPayers} outside payers`, ok: ix.payers >= minPayers, detail: `${ix.payers} counted` },
@@ -253,6 +255,7 @@ export async function agentProfile(name: string) {
     node: nodeOf(name),
     owner,
     paymentAddress: addr,
+    erc8004: await identityProfile(name),
     records,
     market,
     listing,
@@ -298,8 +301,8 @@ function cleanTexts(raw: unknown): AgentText[] {
   return raw.map((t) => {
     const key = (t as AgentText)?.key;
     const value = (t as AgentText)?.value;
-    if (typeof key !== 'string' || typeof value !== 'string' || !key || key.length > 64 || value.length > 512) {
-      throw new ApiError(400, 'each text needs a key (1-64 chars) and a value (up to 512 chars)');
+    if (typeof key !== 'string' || typeof value !== 'string' || !key || key.length > 256 || value.length > 512) {
+      throw new ApiError(400, 'each text needs a key (1-256 chars) and a value (up to 512 chars)');
     }
     return { key, value };
   });
@@ -389,4 +392,42 @@ export async function relayRegistration(body: Record<string, unknown>) {
   }
   const name = agentName(label, cfg.parent);
   return { name, node: nodeOf(name), owner, paymentAddress: addr, tx, chainId: cfg.chainId };
+}
+
+/** Owner-signed edits to existing names. agentId is a shorthand for both identity discovery records. */
+export async function updateRecords(body: Record<string, unknown>, relay: boolean) {
+  const cfg = need(namesConfig(), 'the agent registrar');
+  const label = cleanLabel(body.label);
+  const owner = cleanAddress(body.owner, 'owner');
+  const node = nodeOf(agentName(label, cfg.parent));
+  const contract = { address: cfg.registrar, abi: agentRegistrarAbi } as const;
+  let texts = cleanTexts(body.texts);
+  if (body.agentId !== undefined) {
+    if (texts.length || typeof body.agentId !== 'string' || !/^[1-9]\d{0,77}$/.test(body.agentId) || BigInt(body.agentId) >= 2n ** 256n) {
+      throw new ApiError(400, 'supply a positive decimal uint256 agentId or texts');
+    }
+    const registry = need(deployment()?.identityRegistry, 'identity registry');
+    texts = [{ key: ensIdentityKey(CHAIN_ID, registry, BigInt(body.agentId)), value: '1' }, { key: identityHint, value: body.agentId }];
+  }
+  if (!texts.length) throw new ApiError(400, 'texts or agentId required');
+  const current = await cfg.client.readContract({ ...contract, functionName: 'ownerOf', args: [node] });
+  if (getAddress(current) !== owner) throw new ApiError(403, 'only the current name owner may sign');
+  if (!relay) {
+    const [nonce, block] = await Promise.all([cfg.client.readContract({ ...contract, functionName: 'nonces', args: [owner] }), cfg.client.getBlock()]);
+    const typedData = updateTextsTypedData(cfg.chainId, cfg.registrar, { node, owner, texts, nonce, deadline: block.timestamp + 3600n });
+    return { typedData, next: 'Sign typedData and POST label, owner, texts, deadline and signature to /api/v1/names/records.' };
+  }
+  if (typeof body.signature !== 'string' || !isHex(body.signature) || !/^\d{1,20}$/.test(String(body.deadline))) throw new ApiError(400, 'signature and deadline required');
+  const key = need(cfg.relayerKey, 'ENS_RELAYER_KEY');
+  const wallet = createWalletClient({ account: privateKeyToAccount(key), chain: chainFor(cfg.chainId, cfg.rpcUrl), transport: http(cfg.rpcUrl) });
+  const call = { ...contract, functionName: 'setTextsFor', args: [node, owner, texts, BigInt(String(body.deadline)), body.signature] } as const;
+  try {
+    await cfg.client.simulateContract({ account: wallet.account, ...call });
+    const tx = await wallet.writeContract(call);
+    if ((await cfg.client.waitForTransactionReceipt({ hash: tx })).status !== 'success') throw new Error('record update reverted');
+    return { node, tx, chainId: cfg.chainId };
+  } catch (e) {
+    if (revertName(e)) throw new ApiError(400, `record update rejected: ${revertName(e)}`);
+    throw e;
+  }
 }

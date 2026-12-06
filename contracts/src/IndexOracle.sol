@@ -19,6 +19,7 @@ contract IndexOracle is EIP712, Ownable {
         uint32 activeDays; // days since the agent's first qualifying payment
         uint32 volBps; // weekly revenue volatility, basis points
         address owner; // ENS owner of the agent's name, as resolved by the indexer
+        uint256 agentId;
     }
 
     struct Index {
@@ -30,10 +31,11 @@ contract IndexOracle is EIP712, Ownable {
         uint32 volBps;
         address owner;
         uint8 reporters;
+        uint256 agentId;
     }
 
     bytes32 public constant REPORT_TYPEHASH = keccak256(
-        "Report(bytes32 market,uint64 epoch,uint256 revenue,uint32 payers,uint32 activeDays,uint32 volBps,address owner)"
+        "Report(bytes32 market,uint64 epoch,uint256 revenue,uint32 payers,uint32 activeDays,uint32 volBps,address owner,uint256 agentId)"
     );
 
     mapping(address => bool) public isIndexer;
@@ -130,6 +132,7 @@ contract IndexOracle is EIP712, Ownable {
         ix.payers = uint32(_median(payers));
         ix.activeDays = uint32(_median(activeDays));
         ix.volBps = uint32(_median(vol));
+        ix.agentId = _identityQuorum(reports);
         ix.epoch = epoch;
         ix.updatedAt = uint64(block.timestamp);
         ix.reporters = uint8(n);
@@ -144,7 +147,7 @@ contract IndexOracle is EIP712, Ownable {
         return _hashTypedDataV4(
             keccak256(
                 abi.encode(
-                    REPORT_TYPEHASH, r.market, r.epoch, r.revenue, r.payers, r.activeDays, r.volBps, r.owner
+                    REPORT_TYPEHASH, r.market, r.epoch, r.revenue, r.payers, r.activeDays, r.volBps, r.owner, r.agentId
                 )
             )
         );
@@ -163,6 +166,24 @@ contract IndexOracle is EIP712, Ownable {
     }
 
     // ------------------------------------------------------------------ internal
+
+    // IDs are identifiers, so count matching votes. Conflicting quorums fail closed.
+    function _identityQuorum(Report[] calldata reports) internal view returns (uint256) {
+        uint256 agreed;
+        bool found;
+        for (uint256 i; i < reports.length; ++i) {
+            uint256 id = reports[i].agentId;
+            if (found && id == agreed) continue;
+            uint256 votes;
+            for (uint256 j; j < reports.length; ++j) if (reports[j].agentId == id) ++votes;
+            if (votes >= quorum) {
+                if (found) return 0;
+                agreed = id;
+                found = true;
+            }
+        }
+        return agreed;
+    }
 
     function _median(uint256[] memory a) internal pure returns (uint256) {
         uint256 n = a.length;

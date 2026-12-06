@@ -112,3 +112,13 @@ export async function submitRegistration(
   if (r.status !== 'success') throw new Error(`registerFor ${req.label} reverted`);
   return hash;
 }
+
+export function updateTextsTypedData(chainId: number, registrar: Address, message: {
+  node: Hex; owner: Address; texts: AgentText[]; nonce: bigint; deadline: bigint;
+}) {
+  return { domain: registrarDomain(chainId, registrar), primaryType: 'UpdateTexts' as const, message,
+    types: { Text: registerTypes.Text, UpdateTexts: [
+      { name: 'node', type: 'bytes32' }, { name: 'owner', type: 'address' }, { name: 'texts', type: 'Text[]' },
+      { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' },
+    ] } as const };
+}

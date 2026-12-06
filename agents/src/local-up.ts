@@ -98,6 +98,7 @@ agent('hcs', 'hcs-local.ts');
 await waitFor('http://127.0.0.1:5600/api/v1/topics/0.0.1/messages');
 
 await agentOnce('seed', 'seed.ts');
+await once('identities', 'node', ['--import', 'tsx', 'src/erc8004-setup.ts', '--local'], {}, join(root, 'agents'));
 
 DEMO_AGENTS.forEach((a, i) => agent(a.name, 'underlying.ts', { AGENT: String(i) }));
 for (const a of DEMO_AGENTS) await waitFor(`http://127.0.0.1:${a.port}/`);

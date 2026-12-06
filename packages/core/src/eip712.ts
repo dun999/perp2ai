@@ -21,6 +21,7 @@ export const reportTypes = {
     { name: 'activeDays', type: 'uint32' },
     { name: 'volBps', type: 'uint32' },
     { name: 'owner', type: 'address' },
+    { name: 'agentId', type: 'uint256' },
   ],
 } as const;
 
@@ -48,6 +49,7 @@ export interface Report {
   activeDays: number;
   volBps: number;
   owner: Address;
+  agentId: bigint;
 }
 
 /** JSON-safe shapes (bigints as decimal strings) for HTTP and HCS. */
@@ -73,12 +75,14 @@ export const reportToJson = (r: Report): Jsonify<Report> => ({
   ...r,
   epoch: r.epoch.toString(),
   revenue: r.revenue.toString(),
+  agentId: r.agentId.toString(),
 });
 
 export const reportFromJson = (r: Jsonify<Report>): Report => ({
   ...r,
   epoch: BigInt(r.epoch),
   revenue: BigInt(r.revenue),
+  agentId: BigInt(r.agentId),
 });
 
 /** Message an indexer posts to the Hedera Consensus Service topic. */

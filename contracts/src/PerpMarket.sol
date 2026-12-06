@@ -56,6 +56,7 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
 
     struct Market {
         string name;
+        uint256 agentId;
         bool listed;
         bool sponsored;
         uint256 mark;
@@ -98,6 +99,7 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
     struct MarketView {
         bytes32 id;
         string name;
+        uint256 agentId;
         bool listed;
         bool sponsored;
         uint256 index;
@@ -236,10 +238,11 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         Market storage m = _markets[id];
         if (m.listed) revert AlreadyListed();
         IndexOracle.Index memory ix = _freshIndex(id);
-        if (ix.payers < params.minPayers || ix.activeDays < params.minActiveDays || ix.revenue == 0) {
+        if (ix.payers < params.minPayers || ix.activeDays < params.minActiveDays || ix.agentId == 0 || ix.revenue == 0) {
             revert NotEligible();
         }
         m.name = name;
+        m.agentId = ix.agentId;
         m.listed = true;
         m.mark = ix.revenue;
         m.lastFundingHour = _hour();
@@ -449,6 +452,7 @@ contract PerpMarket is EIP712, Ownable, ReentrancyGuard {
         IndexOracle.Index memory ix = oracle.getIndex(id);
         v.id = id;
         v.name = m.name;
+        v.agentId = m.agentId;
         v.listed = m.listed;
         v.sponsored = m.sponsored;
         v.index = ix.revenue;

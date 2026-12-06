@@ -251,6 +251,11 @@ export const perpMarketAbi = [
             "internalType": "string"
           },
           {
+            "name": "agentId",
+            "type": "uint256",
+            "internalType": "uint256"
+          },
+          {
             "name": "listed",
             "type": "bool",
             "internalType": "bool"
@@ -344,6 +349,11 @@ export const perpMarketAbi = [
             "name": "name",
             "type": "string",
             "internalType": "string"
+          },
+          {
+            "name": "agentId",
+            "type": "uint256",
+            "internalType": "uint256"
           },
           {
             "name": "listed",
@@ -1978,6 +1988,11 @@ export const indexOracleAbi = [
             "name": "owner",
             "type": "address",
             "internalType": "address"
+          },
+          {
+            "name": "agentId",
+            "type": "uint256",
+            "internalType": "uint256"
           }
         ]
       }
@@ -2089,6 +2104,11 @@ export const indexOracleAbi = [
             "name": "reporters",
             "type": "uint8",
             "internalType": "uint8"
+          },
+          {
+            "name": "agentId",
+            "type": "uint256",
+            "internalType": "uint256"
           }
         ]
       }
@@ -2253,6 +2273,11 @@ export const indexOracleAbi = [
             "name": "owner",
             "type": "address",
             "internalType": "address"
+          },
+          {
+            "name": "agentId",
+            "type": "uint256",
+            "internalType": "uint256"
           }
         ]
       },
@@ -3538,6 +3563,19 @@ export const agentRegistrarAbi = [
   },
   {
     "type": "function",
+    "name": "UPDATE_TYPEHASH",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "addr",
     "inputs": [
       {
@@ -3996,6 +4034,51 @@ export const agentRegistrarAbi = [
         "name": "value",
         "type": "string",
         "internalType": "string"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "setTextsFor",
+    "inputs": [
+      {
+        "name": "node",
+        "type": "bytes32",
+        "internalType": "bytes32"
+      },
+      {
+        "name": "owner",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
+        "name": "texts",
+        "type": "tuple[]",
+        "internalType": "struct AgentRegistrar.Text[]",
+        "components": [
+          {
+            "name": "key",
+            "type": "string",
+            "internalType": "string"
+          },
+          {
+            "name": "value",
+            "type": "string",
+            "internalType": "string"
+          }
+        ]
+      },
+      {
+        "name": "deadline",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "signature",
+        "type": "bytes",
+        "internalType": "bytes"
       }
     ],
     "outputs": [],

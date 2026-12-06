@@ -18,6 +18,7 @@ export interface MarketDTO {
   payers: number;
   updatedAt: number;
   agentOwner: Address;
+  agentId?: string;
 }
 
 export interface MarketsPayload {

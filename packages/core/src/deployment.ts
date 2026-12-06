@@ -3,6 +3,8 @@ import type { Address } from 'viem';
 export interface Deployment {
   chainId: number;
   startBlock: number;
+  identityRegistry?: Address;
+  reputationRegistry?: Address;
   usdc: Address;
   oracle: Address;
   perp: Address;

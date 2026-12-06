@@ -70,6 +70,31 @@ contract AgentRegistrarTest is Test {
         return abi.encodePacked(r, s, v);
     }
 
+    function test_signedTextUpdateAuthenticatesCurrentOwnerAndConsumesNonce() public {
+        vm.prank(agent);
+        bytes32 node = reg.register("research", agent, _texts());
+        AgentRegistrar.Text[] memory texts = new AgentRegistrar.Text[](1);
+        texts[0] = AgentRegistrar.Text("agent-registration[registry][7]", "1");
+        uint256 deadline = block.timestamp + 100;
+        bytes32 textHash = keccak256(abi.encode(reg.TEXT_TYPEHASH(), keccak256(bytes(texts[0].key)), keccak256("1")));
+        bytes32 inner = keccak256(abi.encode(reg.UPDATE_TYPEHASH(), node, agent, keccak256(abi.encodePacked(textHash)), 0, deadline));
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(agentKey, keccak256(abi.encodePacked(hex"1901", reg.domainSeparator(), inner)));
+        bytes memory sig = abi.encodePacked(r, s, v);
+        texts[0].value = "2";
+        vm.expectRevert(AgentRegistrar.BadSignature.selector);
+        reg.setTextsFor(node, agent, texts, deadline, sig);
+        texts[0].value = "1";
+        vm.prank(relayer);
+        reg.setTextsFor(node, agent, texts, deadline, sig);
+        assertEq(reg.text(node, texts[0].key), "1");
+        vm.expectRevert(AgentRegistrar.BadSignature.selector);
+        reg.setTextsFor(node, agent, texts, deadline, sig);
+        vm.prank(agent);
+        reg.transfer(node, relayer);
+        vm.expectRevert(AgentRegistrar.NotAuthorised.selector);
+        reg.setTextsFor(node, agent, texts, deadline, sig);
+    }
+
     function test_register_setsRecordsForTheAgent() public {
         vm.prank(agent);
         bytes32 node = reg.register("research", payTo, _texts());

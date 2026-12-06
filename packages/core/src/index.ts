@@ -14,3 +14,4 @@ export * from './deployment';
 export * from './quotes';
 export * from './history';
 export * from './keys';
+export * from './erc8004';

@@ -42,7 +42,7 @@ export async function tradingClient(account: LocalAccount) {
     if (!r.ok) throw new Error(`${path} (${r.status}): ${value.error ?? 'request failed'}`);
     return value as T;
   }
-  const config = await request<{ chainId: number; contracts: { perp: Address; usdc: Address } | null }>('/api/v1');
+  const config = await request<{ chainId: number; contracts: { perp: Address; usdc: Address; identityRegistry: Address } | null }>('/api/v1');
   if (config.chainId !== localChain.id || !config.contracts || await pub.getChainId() !== localChain.id) {
     throw new Error('local markets and Anvil chain 31337 required');
   }

@@ -47,7 +47,7 @@ async function ingest() {
     } catch {
       continue;
     }
-    if (msg.type !== 'perp2ai.report') continue;
+    if (msg.type !== 'perp2ai.report' || msg.report?.agentId === undefined) continue;
     const report = reportFromJson(msg.report);
     const signer = await recoverTypedDataAddress({
       domain: oracleDomain(c.chainId, c.dep.oracle),

@@ -10,6 +10,9 @@ import {NameRegistry} from "../src/mocks/NameRegistry.sol";
 import {AgentRegistrar} from "../src/AgentRegistrar.sol";
 import {NameHash} from "../src/libraries/NameHash.sol";
 
+import {ERC8004IdentityMock} from "../src/mocks/ERC8004IdentityMock.sol";
+import {ERC8004ReputationMock} from "../src/mocks/ERC8004ReputationMock.sol";
+
 /// @notice Deploys Perp2AI and writes ../deployments/<chainId>.json for the agents and the web app.
 ///
 /// Env:
@@ -41,6 +44,16 @@ contract Deploy is Script {
         if (usdcAddr == address(0)) usdcAddr = address(new MockUSDC());
         IndexOracle oracle = new IndexOracle(indexers, quorum);
         PerpMarket perp = new PerpMarket(IERC20(usdcAddr), oracle);
+        address identity;
+        address reputation;
+        if (block.chainid == 31337) {
+            ERC8004IdentityMock registry = new ERC8004IdentityMock();
+            identity = address(registry);
+            reputation = address(new ERC8004ReputationMock(registry));
+        } else if (block.chainid == 296) {
+            identity = 0x8004A818BFB912233c491871b3d84c89A494BD9e;
+            reputation = 0x8004B663056A597Dffe9eCcC1965A193B7388713;
+        }
         address names;
         address registrar;
         string memory parentName = vm.envOr("AGENT_PARENT", string("perp2ai.eth"));
@@ -69,6 +82,8 @@ contract Deploy is Script {
         string memory k = "deployment";
         vm.serializeUint(k, "chainId", block.chainid);
         vm.serializeUint(k, "startBlock", block.number);
+        vm.serializeAddress(k, "identityRegistry", identity);
+        vm.serializeAddress(k, "reputationRegistry", reputation);
         vm.serializeAddress(k, "usdc", usdcAddr);
         vm.serializeAddress(k, "oracle", address(oracle));
         vm.serializeAddress(k, "names", names);

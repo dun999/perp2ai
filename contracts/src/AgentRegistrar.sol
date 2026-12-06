@@ -27,6 +27,9 @@ contract AgentRegistrar is EIP712 {
     bytes32 public constant REGISTER_TYPEHASH = keccak256(
         "Register(string label,address owner,address addr,Text[] texts,uint256 nonce,uint256 deadline)Text(string key,string value)"
     );
+    bytes32 public constant UPDATE_TYPEHASH = keccak256(
+        "UpdateTexts(bytes32 node,address owner,Text[] texts,uint256 nonce,uint256 deadline)Text(string key,string value)"
+    );
     uint256 public constant MAX_TEXTS = 12;
     uint256 private constant COIN_ETH = 60;
 
@@ -165,6 +168,17 @@ contract AgentRegistrar is EIP712 {
         emit TextChanged(node, key, key, value);
     }
 
+    function setTextsFor(bytes32 node, address owner, Text[] calldata texts, uint256 deadline, bytes calldata signature) external {
+        if (owner == address(0) || ownerOf[node] != owner) revert NotAuthorised();
+        if (block.timestamp > deadline) revert Expired();
+        if (texts.length > MAX_TEXTS) revert TooManyRecords();
+        bytes32 digest = _hashTypedDataV4(keccak256(abi.encode(
+            UPDATE_TYPEHASH, node, owner, _hashTexts(texts), nonces[owner]++, deadline
+        )));
+        if (!SignatureChecker.isValidSignatureNow(owner, digest, signature)) revert BadSignature();
+        _writeTexts(node, texts);
+    }
+
     // ---------------------------------------------------------------------------------- the resolver
 
     function addr(bytes32 node) public view returns (address payable) {
@@ -226,12 +240,16 @@ contract AgentRegistrar is EIP712 {
             _setAddr(node, COIN_ETH, abi.encodePacked(payTo));
             if (paymentCoinType != 0) _setAddr(node, paymentCoinType, abi.encodePacked(payTo));
         }
+        _writeTexts(node, texts);
+        emit AgentRegistered(node, label, owner, payTo, msg.sender);
+        emit Transfer(node, owner);
+    }
+
+    function _writeTexts(bytes32 node, Text[] calldata texts) internal {
         for (uint256 i; i < texts.length; i++) {
             _texts[node][texts[i].key] = texts[i].value;
             emit TextChanged(node, texts[i].key, texts[i].key, texts[i].value);
         }
-        emit AgentRegistered(node, label, owner, payTo, msg.sender);
-        emit Transfer(node, owner);
     }
 
     function _setAddr(bytes32 node, uint256 coinType, bytes memory a) internal {

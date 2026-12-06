@@ -17,6 +17,7 @@
     "liquidator": "tsx src/liquidator.ts",
     "hedger": "tsx src/hedger.ts",
     "mcp": "tsx src/mcp.ts",
+    "erc8004:setup": "tsx src/erc8004-setup.ts",
     "trade-agent": "tsx src/examples/trade-agent.ts",
     "stack": "tsx src/local-up.ts",
     "hedera:topic": "tsx src/hedera-topic.ts",

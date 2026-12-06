@@ -113,6 +113,30 @@ contract PerpMarketTest is Test {
         perp.listMarket(fresh);
     }
 
+    function test_listingNeedsMatchingIdentityQuorum() public {
+        string memory name = "agent.eth";
+        bytes32 market = perp.marketId(name);
+        IndexOracle.Report[] memory rs = new IndexOracle.Report[](3);
+        bytes[] memory sigs = new bytes[](3);
+        for (uint256 i; i < 3; ++i) {
+            rs[i] = _r(R, epoch + 1, agentOwner);
+            rs[i].market = market;
+            rs[i].agentId = i;
+            sigs[i] = _signReport(indexerKeys[i], rs[i]);
+        }
+        oracle.submit(rs, sigs);
+        vm.expectRevert(PerpMarket.NotEligible.selector);
+        perp.listMarket(name);
+        for (uint256 i; i < 3; ++i) {
+            ++rs[i].epoch;
+            rs[i].agentId = i == 0 ? 0 : 999;
+            sigs[i] = _signReport(indexerKeys[i], rs[i]);
+        }
+        oracle.submit(rs, sigs);
+        perp.listMarket(name);
+        assertEq(perp.getMarket(market).agentId, 999);
+    }
+
     // ------------------------------------------------------------------ trading
 
     function test_tradeOpensBothSidesAndChargesFee() public {
@@ -387,7 +411,7 @@ contract PerpMarketTest is Test {
 
     function _r(uint256 revenue, uint64 ep, address owner) internal view returns (IndexOracle.Report memory) {
         return IndexOracle.Report({
-            market: id, epoch: ep, revenue: revenue, payers: 42, activeDays: 30, volBps: 2_000, owner: owner
+            market: id, epoch: ep, revenue: revenue, payers: 42, activeDays: 30, volBps: 2_000, owner: owner, agentId: 42
         });
     }
 
@@ -414,7 +438,7 @@ contract PerpMarketTest is Test {
                 payers: payers,
                 activeDays: activeDays,
                 volBps: volBps,
-                owner: owner
+                owner: owner, agentId: 42
             });
             sigs[i] = _signReport(indexerKeys[i], rs[i]);
         }

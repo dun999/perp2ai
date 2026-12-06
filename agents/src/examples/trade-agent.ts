@@ -1,9 +1,11 @@
 /** Run with pnpm trade-agent against a running local stack. Uses a fresh local test wallet per run. */
 import assert from 'node:assert/strict';
+import type { Hex, TypedDataDefinition } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { tradingClient, type UnsignedTx } from '../lib/trading-client';
 
-const client = await tradingClient(privateKeyToAccount(generatePrivateKey()));
+const signer = privateKeyToAccount(generatePrivateKey());
+const client = await tradingClient(signer);
 const { address, request, send, portfolio, contracts } = client;
 const market = process.env.TRADE_MARKET ?? 'research.perp2ai.eth';
 const api = '/api/v1';
@@ -12,6 +14,27 @@ const amount = '100000000';
 const signed: string[] = [];
 
 await request('/api/faucet', { address });
+const label = 'trader-' + address.slice(2).toLowerCase();
+const config = await request<{ names: { parent: string } }>(api);
+const name = label + '.' + config.names.parent;
+const path = api + '/agents/' + name;
+async function relaySigned(route: string, body: object) {
+  const { typedData } = await request<{ typedData: TypedDataDefinition & { message: { deadline: string | number } } }>(route + '/prepare', body);
+  const signature = await signer.signTypedData(typedData);
+  await request(route, { ...body, deadline: typedData.message.deadline, signature });
+}
+await relaySigned(api + '/names', { label, owner: address, addr: address, texts: [] });
+const mint = await request<{ transaction: UnsignedTx }>(path + '/erc8004', { from: address });
+signed.push(await send(mint.transaction, contracts.identityRegistry));
+type IdentityProfile = { erc8004: { agentId: string; owner: Hex; verified: boolean } };
+const minted = (await request<IdentityProfile>(path)).erc8004;
+assert(minted && minted.owner.toLowerCase() === address.toLowerCase() && !minted.verified);
+await relaySigned(api + '/names/records', { label, owner: address, agentId: minted.agentId });
+assert((await request<IdentityProfile>(path)).erc8004.verified);
+const registration = await request<{ registrations: { agentId: number }[] }>(path + '/registration.json');
+assert.equal(String(registration.registrations[0].agentId), minted.agentId);
+console.log(`Registered ${name} and verified ERC-8004 agent ${minted.agentId}`);
+
 const start = await portfolio();
 assert(BigInt(start.walletUsdc) >= BigInt(amount));
 const deposit = await request<{ transactions: UnsignedTx[] }>(api + '/tx/deposit', { market, from: address, amount });

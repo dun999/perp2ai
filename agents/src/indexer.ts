@@ -7,7 +7,7 @@ import { zeroAddress, type Address } from 'viem';
 import {
   DAY,
   DEMO_AGENTS,
-  ROLES,
+  ROLES, RECORDS, resolveIdentity,
   activeDays,
   computeIndex,
   dailySeries,
@@ -23,11 +23,16 @@ import {
   type Report,
   type ReportMessage,
 } from '@perp2ai/core';
+import { RevenueFeedback } from './lib/revenue-feedback';
 import { argInt, chainNow, ctx, every, pace } from './lib/ctx';
 
 const n = argInt('INDEXER', 0);
 const c = ctx({ name: `indexer-${n}`, keyIndex: ROLES.indexers[n], keyEnv: 'INDEXER_KEY' });
 const me = c.wallet.account.address;
+const base = process.env.PUBLIC_URL ?? (c.mode === 'local' ? `http://127.0.0.1:${process.env.WEB_PORT ?? 3000}` : undefined);
+if (!c.dep.identityRegistry || !c.dep.reputationRegistry || !base) throw new Error('ERC-8004 registries and public API URL required');
+const registry = c.dep.identityRegistry;
+const feedback = new RevenueFeedback(c, c.dep.reputationRegistry, base.replace(/\/$/, ''));
 // payers must be this old to count; 14 days by default, shorter on a fresh testnet
 const rules = { minPayerAgeSec: Number(process.env.MIN_PAYER_AGE_DAYS ?? 14) * DAY };
 const extra = (process.env.AGENTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
@@ -70,7 +75,9 @@ async function indexOne(name: string, epoch: number, now: number, always = true)
   const eligible = (p: { from: string }) => outside.has(p.from.toLowerCase());
   const daily = dailySeries(payments, now, 14, eligible);
 
+  const identity = await resolveIdentity(c.pub, c.names, c.chainId, registry, name);
   const report: Report = {
+    agentId: identity?.verified ? identity.agentId : 0n,
     market: nodeOf(name),
     epoch: BigInt(epoch),
     revenue: r.revenue,
@@ -81,7 +88,11 @@ async function indexOne(name: string, epoch: number, now: number, always = true)
   };
   const signature = await c.wallet.signTypedData({ domain: oracleDomain(c.chainId, c.dep.oracle), types: reportTypes, primaryType: 'Report', message: report });
   const msg: ReportMessage = { type: 'perp2ai.report', name, indexer: me, report: reportToJson(report), signature };
-  await c.hcs.publisher.publish(c.hcs.topic, JSON.stringify(msg));
+  const sequence = await c.hcs.publisher.publish(c.hcs.topic, JSON.stringify(msg));
+  if (sequence && report.agentId) {
+    const endpoint = await c.names.text(name, RECORDS.service) || await c.names.text(name, RECORDS.quote) || '';
+    await feedback.publish(msg, sequence, endpoint);
+  }
 
   const drops = [
     r.dropped.ownerFunded.length && `${r.dropped.ownerFunded.length} owner-funded`,

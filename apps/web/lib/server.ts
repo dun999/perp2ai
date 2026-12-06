@@ -86,6 +86,7 @@ function toDTO(m: RawMarket): MarketDTO {
     payers: m.payers,
     updatedAt: Number(m.indexUpdatedAt),
     agentOwner: m.agentOwner,
+    agentId: m.agentId.toString(),
   };
 }
 
