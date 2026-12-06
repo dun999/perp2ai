@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Nav } from '../Nav';
+import { AppNav } from '../AppNav';
 import { RevenueChart } from '../RevenueChart';
 import { TradePanel } from '../TradePanel';
 import { useWallet } from '../Wallet';
@@ -172,7 +172,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
 
   return (
     <div className={s.term}>
-      <Nav current="markets" wide />
+      <AppNav current="trade" />
 
       <section className={s.marketBar} aria-label="Selected agent">
         <AgentPicker current={selected} rows={rows} onPick={select} />

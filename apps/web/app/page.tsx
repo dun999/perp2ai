@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 export default function Home() {
   return (
     <>
-      <Nav current="home" />
+      <Nav />
       <main className={styles.landing}>
         <HeroGeometry
           intro={

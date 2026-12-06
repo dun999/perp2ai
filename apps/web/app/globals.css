@@ -59,7 +59,7 @@
   --r: 3px;
   --r-lg: 4px;
   --max: 1240px;
-  --nav-height: 70px;
+  --nav-height: 64px;
   --pad: clamp(16px, 4vw, 52px);
   --gutter: max(var(--pad), calc((100% - var(--max)) / 2));
 }
@@ -227,43 +227,64 @@ h3 {
   gap: var(--s3);
 }
 
-/* Shared navigation and footer */
-.home-nav,
-.app-nav {
-  --max: 1120px;
-  --pad: clamp(22px, 5.2vw, 80px);
-}
-
+/* Landing menu, after Hyperliquid's: rounded tiles on the page colour. The logo lines up with the
+   app bar's logo (20px from the left edge: 8px bar padding + 12px tile padding). */
 .home-nav {
   position: sticky;
   top: 0;
   z-index: 10;
-}
-
-.home-nav,
-.app-nav {
-  background: var(--black);
-  color: var(--on-dark);
-}
-
-/* full-width menu over the full-screen markets terminal */
-.app-nav.wide .shell {
-  width: 100%;
-  padding-inline: 20px;
-}
-
-.nav-inner {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  display: flex;
   align-items: center;
-  gap: 24px;
-  min-height: var(--nav-height);
+  gap: 6px;
+  height: 64px;
+  padding: 0 8px;
+  background: var(--bg);
 }
 
-.wordmark {
+.hn-tile {
   display: inline-flex;
   align-items: center;
-  justify-self: start;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--bg-2);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.hn-tile:hover {
+  background: var(--bg-3);
+}
+
+.hn-logo {
+  padding: 0 12px;
+}
+
+.hn-logo img {
+  display: block;
+  height: 22px;
+  width: auto;
+}
+
+.hn-links,
+.hn-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.hn-actions {
+  margin-left: auto;
+}
+
+.hn-trade {
+  background: var(--lime);
+}
+
+.hn-trade:hover {
+  background: #c2e80c;
 }
 
 .logo {
@@ -271,45 +292,149 @@ h3 {
   width: auto;
 }
 
-.nav-links {
+/* App bar: markets, listing and the agent API */
+.appbar {
   display: flex;
-  gap: 30px;
+  align-items: center;
+  gap: 36px;
+  height: 52px;
+  padding: 0 20px;
+  background: #fffdfa;
 }
 
-.nav-links a {
-  color: var(--on-dark-2);
+.appbar-logo {
+  display: flex;
+  flex: none;
+}
+
+.appbar-logo img {
+  display: block;
+  height: 22px;
+  width: auto;
+}
+
+.appbar-links {
+  display: flex;
+  gap: 26px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.appbar-links a {
+  flex: none;
+  padding-block: 8px;
+  color: var(--ink-2);
   font-size: 14px;
 }
 
-.nav-links a {
-  padding-block: 12px;
+.appbar-links a:hover {
+  color: var(--ink);
 }
 
-.nav-links a:hover {
-  color: var(--on-dark);
+.appbar-links a[aria-current='page'] {
+  color: var(--purple-deep);
+  font-weight: 600;
 }
 
-.nav-links a[aria-current='page'] {
-  color: var(--cyan);
+.appbar-right {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 16px;
+  margin-left: auto;
 }
 
-.nav-cta {
-  justify-self: end;
+.appbar-net {
+  color: var(--ink-3);
+  font-size: 12px;
 }
 
-.btn.nav-cta {
-  background: var(--lime);
-  color: var(--black);
+.appbar-net::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  vertical-align: 1px;
 }
 
-.btn.nav-cta:hover,
-.btn.nav-cta[aria-current='page'] {
-  background: var(--on-dark);
+.appbar-account {
+  position: relative;
 }
 
-.home-nav :focus-visible,
-.app-nav :focus-visible {
-  outline-color: var(--cyan);
+.appbar-connect,
+.appbar-addr {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--r);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.appbar-connect {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.appbar-connect:hover {
+  background: var(--purple-deep);
+}
+
+.appbar-addr {
+  background: var(--bg-2);
+  color: var(--ink);
+  font-family: var(--mono);
+}
+
+.appbar-addr:hover {
+  background: var(--bg-3);
+}
+
+.appbar-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  gap: 8px;
+  width: max-content;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: 12px;
+  border-radius: 6px;
+  background: #fffdfa;
+  box-shadow: 0 6px 24px rgb(10 10 10 / 12%);
+  font-size: 13px;
+}
+
+.appbar-full {
+  color: var(--ink-2);
+  font: 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+
+.appbar-pop button {
+  justify-self: start;
+  color: var(--down, #c0392b);
+}
+
+.appbar-err {
+  color: var(--down, #c0392b);
+}
+
+@media (max-width: 600px) {
+  .appbar {
+    gap: 18px;
+    padding: 0 16px;
+  }
+  .appbar-links {
+    gap: 18px;
+  }
+  .appbar-net {
+    display: none;
+  }
 }
 
 .grid3 {
@@ -801,19 +926,13 @@ a.mkt-row:hover {
     --s8: 48px;
     --s9: 64px;
     --s10: 88px;
-    --nav-height: 62px;
+    --nav-height: 64px;
   }
-  .nav-inner {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 12px;
+  .home-nav {
+    padding: 0 4px;
   }
-  .nav-how {
+  .hn-links {
     display: none;
-  }
-  .nav-cta {
-    gap: 5px;
-    padding-inline: 9px;
-    font-size: 13px;
   }
   .hide-sm {
     display: none;

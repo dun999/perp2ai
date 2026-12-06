@@ -242,20 +242,6 @@
   gap: 8px;
   min-width: 0;
 }
-.claim {
-  display: grid;
-  gap: 14px;
-  margin-top: 12px;
-  padding: 20px;
-  border-radius: 6px;
-  background: var(--panel);
-  color: var(--ink);
-  font-size: 13px;
-}
-.claim h3 {
-  font-size: 15px;
-  font-weight: 600;
-}
 
 @media (max-width: 900px) {
   .main {
@@ -269,4 +255,11 @@
   .steps {
     gap: 40px;
   }
+}
+
+.inline {
+  color: var(--accent);
+}
+.inline:hover {
+  text-decoration: underline;
 }

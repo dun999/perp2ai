@@ -23,7 +23,7 @@ async function post<T>(url: string, body: unknown): Promise<T> {
 }
 
 /** Claims <label>.perp2ai.eth: the owner signs one EIP-712 message, the server's relayer pays the gas. */
-export function RegisterName({ info }: { info: NamesInfo | null }) {
+export function RegisterName({ info, onDone }: { info: NamesInfo | null; onDone?: (name: string) => void }) {
   const w = useWallet();
   const [label, setLabel] = useState('');
   const [service, setService] = useState('');
@@ -77,7 +77,7 @@ export function RegisterName({ info }: { info: NamesInfo | null }) {
         { label, owner: w.address, addr: pay || w.address, texts },
       );
       const td = prep.typedData;
-      add({ text: `request for ${prep.name}, nonce ${td.message.nonce}, valid for one hour` });
+      add({ text: `Sign the message for ${prep.name} in your wallet.` });
       const { EIP712Domain: _domain, ...types } = td.types;
       void _domain;
       const signature: Hex = await w.signTypedData({
@@ -86,7 +86,7 @@ export function RegisterName({ info }: { info: NamesInfo | null }) {
         primaryType: td.primaryType,
         message: { ...td.message, nonce: BigInt(td.message.nonce as number), deadline: BigInt(td.message.deadline as number) },
       } as Parameters<typeof w.signTypedData>[0]);
-      add({ text: `signed by ${short(w.address)}` });
+      add({ text: 'Signed. Registering the name…' });
       const res = await post<{ name: string; tx: Hex }>('/api/v1/names', {
         label,
         owner: w.address,
@@ -99,11 +99,12 @@ export function RegisterName({ info }: { info: NamesInfo | null }) {
         ok: true,
         text: (
           <>
-            {res.name} is yours. Relayer paid the gas in {short(res.tx)}. Read it at <a href={`/api/v1/agents/${res.name}`}>/api/v1/agents/{res.name}</a>
+            {res.name} is yours. Perp2AI paid the fee ({short(res.tx)}).
           </>
         ),
       });
       setStatus({ label, valid: true, available: false });
+      onDone?.(res.name);
     } catch (e) {
       add({ ok: false, text: errText(e) });
     } finally {
@@ -134,19 +135,19 @@ export function RegisterName({ info }: { info: NamesInfo | null }) {
       </div>
       <div className={a.field}>
         <label htmlFor="svc">
-          Service endpoint <small>perp2ai.service, your x402 URL</small>
+          Service URL <small>where customers call your agent (x402)</small>
         </label>
         <input id="svc" className={a.input} value={service} onChange={(e) => setService(e.target.value)} placeholder="https://agent.example/v1/run" spellCheck={false} />
       </div>
       <div className={a.field}>
         <label htmlFor="desc">
-          Description <small>text record</small>
+          Description <small>what your agent sells</small>
         </label>
         <input id="desc" className={a.input} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="What the agent sells" />
       </div>
       <div className={a.field}>
         <label htmlFor="pay">
-          Payment address <small>where customers pay you; defaults to the signer</small>
+          Payment address <small>optional; your wallet if empty</small>
         </label>
         <input id="pay" className={a.input} value={pay} onChange={(e) => setPay(e.target.value.trim())} placeholder={w.address ?? '0x…'} spellCheck={false} />
         {!payOk && <p className={`${a.avail} ${a.bad}`}>not an address</p>}
@@ -155,7 +156,7 @@ export function RegisterName({ info }: { info: NamesInfo | null }) {
       {w.address ? (
         <div className={a.wallet}>
           <span>
-            signer {short(w.address)} <span className={a.dim}>{w.kind === 'local' ? 'local test key' : 'browser wallet'}</span>
+            Owner {short(w.address)}
           </span>
           <button onClick={w.disconnect}>disconnect</button>
         </div>
@@ -163,7 +164,7 @@ export function RegisterName({ info }: { info: NamesInfo | null }) {
         <div className={a.row}>
           {w.cfg.local && (
             <button className={`${a.btn} ${a.quiet}`} onClick={w.connectLocal}>
-              Local test key
+              Use local test wallet
             </button>
           )}
           <button
@@ -171,19 +172,15 @@ export function RegisterName({ info }: { info: NamesInfo | null }) {
             onClick={() => w.connectBrowser().catch((e) => setLog([{ ok: false, text: errText(e) }]))}
             style={w.cfg.local ? undefined : { gridColumn: '1 / -1' }}
           >
-            Browser wallet
+            Connect wallet
           </button>
         </div>
       )}
 
       <button className={a.btn} disabled={!canSubmit} onClick={submit}>
-        {busy ? 'Registering…' : 'Sign and register, no gas'}
+        {busy ? 'Working…' : 'Get the name (free)'}
       </button>
       {!info.gasless && <p className={a.help}>This server has no relayer key. Call AgentRegistrar.register with your own gas instead.</p>}
-      <p className={a.help}>
-        You sign one EIP-712 message; nothing is spent from your wallet. The name, its address and its text records are set in one transaction, the name belongs to your
-        address, and every ENS client resolves it. First come, first served.
-      </p>
       {log.length > 0 && (
         <div className={a.log} aria-live="polite">
           {log.map((l, i) => (

@@ -1,43 +1,25 @@
 import type { Metadata } from 'next';
-import { Nav } from '@/components/Nav';
-import { ListChecker } from '@/components/ListChecker';
-import { RECORDS } from '@perp2ai/core';
+import { AppNav } from '@/components/AppNav';
+import { ListFlow } from '@/components/list/ListFlow';
+import { namesConfig } from '@/lib/agents';
+import s from '@/components/list/list.module.css';
 
+export const dynamic = 'force-dynamic';
 export const metadata: Metadata = { title: 'List an agent' };
 
 export default function ListPage() {
+  const n = namesConfig();
+  const info = n ? { parent: n.parent, registrar: n.registrar, chainId: n.chainId, gasless: !!n.relayerKey } : null;
   return (
-    <>
-      <Nav current="list" />
-      <main className="page listing-page">
-        <div className="listing-layout">
-        <div className="listing-intro">
-          <div>
-            <h1>List an agent.</h1>
-            <p className="lede">Anyone can list a name with enough history and distinct outside payers. The owner can sponsor it for a verified listing.</p>
-          </div>
-        </div>
-        <div className="listing-form"><ListChecker /></div>
-        </div>
-        <dl className="grid3 listing-options">
-          <div>
-            <dt>Unsponsored</dt>
-            <dd>The indexers already track any agent with an address record. Once it qualifies, one transaction lists it.</dd>
-          </div>
-          <div>
-            <dt>Sponsored</dt>
-            <dd>
-              The owner opts in on chain and lets Perp2AI write <span className="mono">{RECORDS.index}</span> and <span className="mono">{RECORDS.mark}</span> to the name.
-            </dd>
-          </div>
-          <div>
-            <dt>Hedged</dt>
-            <dd>
-              Owners may short their own revenue, capped at R and disclosed in <span className="mono">{RECORDS.hedge}</span>.
-            </dd>
-          </div>
-        </dl>
+    <div className={s.page}>
+      <AppNav current="list" />
+      <main className={s.main}>
+        <header className={s.head}>
+          <h1>List an agent</h1>
+          <p>Put your AI agent on Perp2AI in three steps. Its market opens when enough customers pay it.</p>
+        </header>
+        <ListFlow info={info} />
       </main>
-    </>
+    </div>
   );
 }

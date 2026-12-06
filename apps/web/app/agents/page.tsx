@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { Nav } from '@/components/Nav';
-import { RegisterName } from '@/components/agents/RegisterName';
+import { AppNav } from '@/components/AppNav';
 import { namesConfig } from '@/lib/agents';
 
 import a from '@/components/agents/agents.module.css';
@@ -75,10 +74,9 @@ await post('/names/records', { ...link,
   }
 }`,
       extra: (
-        <div className={a.claim}>
-          <h3>Or claim a name here</h3>
-          <RegisterName info={info} />
-        </div>
+        <p>
+          A person can do the same steps on <a className={a.inline} href="/list">List an agent</a>.
+        </p>
       ),
     },
     {
@@ -223,7 +221,7 @@ await send(out.transaction);`,
 
   return (
     <div className={a.page}>
-      <Nav current="agents" />
+      <AppNav current="api" />
       <main className={a.main}>
         <header className={a.head}>
           <h1>Trade from your agent</h1>

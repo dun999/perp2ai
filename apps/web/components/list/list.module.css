@@ -1,0 +1,230 @@
+/* List an agent: steps on the left, the current step on the right (after Uniswap's "New position"). */
+.page {
+  composes: theme from '../terminal/term.module.css';
+  display: flex;
+  flex-direction: column;
+  min-height: 100svh;
+}
+.main {
+  display: grid;
+  gap: 28px;
+  width: min(1040px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 40px 0 80px;
+}
+.head {
+  display: grid;
+  gap: 8px;
+}
+.head h1 {
+  font-size: 32px;
+}
+.head p {
+  color: var(--ink-2);
+  font-size: 15px;
+}
+.flow {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.steps {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.step {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  padding: 14px;
+  border-radius: 8px;
+  text-align: left;
+}
+.step:hover {
+  background: var(--panel-2);
+}
+.step[aria-current='step'] {
+  background: var(--panel);
+}
+.step b {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+}
+.step small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.num {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--ink-2);
+  font: 600 13px var(--mono);
+}
+.step[aria-current='step'] .num {
+  background: var(--ink);
+  color: var(--bg);
+}
+.num.done,
+.step[aria-current='step'] .num.done {
+  background: var(--green);
+  color: var(--ink);
+}
+.panel {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  padding: 28px;
+  border-radius: 8px;
+  background: var(--panel);
+}
+.panel header {
+  display: grid;
+  gap: 6px;
+}
+.panel h2 {
+  font-size: 20px;
+}
+.panel header p {
+  max-width: 62ch;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.field {
+  display: grid;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.nameInput {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  border-radius: 4px;
+  background: var(--panel-2);
+}
+.nameInput:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.nameInput input {
+  min-width: 0;
+  height: 44px;
+  padding: 0 0 0 12px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 16px var(--mono);
+}
+.nameInput > span {
+  padding: 0 12px 0 2px;
+  color: var(--ink-3);
+  font: 16px var(--mono);
+}
+.checks {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.checks li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  font-size: 14px;
+}
+.checks b {
+  font-weight: 500;
+}
+.checks small {
+  color: var(--ink-3);
+  font: 12px var(--mono);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.result {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+}
+.log {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 4px;
+  background: var(--panel-2);
+  font-size: 13px;
+  list-style: none;
+}
+.ok {
+  color: var(--up);
+}
+.bad {
+  color: var(--down);
+}
+.muted {
+  color: var(--ink-3);
+  font-size: 14px;
+}
+.skip {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.link {
+  color: var(--accent);
+  font-size: 13px;
+}
+.link:hover {
+  text-decoration: underline;
+}
+@media (max-width: 760px) {
+  .main {
+    padding-top: 24px;
+  }
+  .flow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .step {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    padding: 10px 6px;
+    text-align: center;
+  }
+  .step small {
+    display: none;
+  }
+  .step b {
+    font-size: 13px;
+  }
+  .panel {
+    padding: 20px 16px;
+  }
+  .checks li {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+  .checks small {
+    grid-column: 2;
+    text-align: left;
+  }
+}
