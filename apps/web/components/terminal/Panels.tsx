@@ -39,6 +39,13 @@ export interface AgentProfile {
     verified: boolean;
     reputation: { revenue: string | null; count: string; indexers: string[] };
   } | null;
+  ensv2?: {
+    resolver: string | null;
+    migrated: boolean;
+    paymentPreference?: { chainId: number; token?: string }[] | null;
+    accounts?: { chainId: number; address: string; verified: boolean }[];
+  } | null;
+  pnl?: { calls: number; failed: number; revenueUsd: number; aiCostUsd: number; boughtUsd: number; profitUsd: number; since: string } | null;
   listing: {
     eligible: boolean;
     checks: { label: string; ok: boolean; detail: string }[];
@@ -169,9 +176,19 @@ export function AgentPanel({ d, p }: { d?: DetailPayload | null; p?: AgentProfil
         ]
       : [];
   if (!rows.length) return <Msg>Loading…</Msg>;
+  const pnl = p?.pnl;
+  const v2 = p?.ensv2;
+  const paid = v2?.accounts?.find((a) => a.verified);
+  const extra: [string, React.ReactNode][] = [
+    ...(pnl && pnl.calls
+      ? ([['Earnings', `${usd(pnl.revenueUsd, 2)} from ${pnl.calls} paid calls, ${usd(pnl.aiCostUsd + pnl.boughtUsd, 2)} spent on AI and data, ${usd(pnl.profitUsd, 2)} profit`]] as [string, string][])
+      : []),
+    ...(p?.records['agent-endpoint[mcp]'] ? ([['MCP endpoint', p.records['agent-endpoint[mcp]']]] as [string, string][]) : []),
+    ...(v2?.migrated ? ([['Paid in', `${v2.paymentPreference?.length ?? 0} dollar tokens on Hedera${paid ? `, to ${short(paid.address)}, which signed to confirm it` : ''}`]] as [string, string][]) : []),
+  ];
   return (
     <dl className={s.kv}>
-      {[...rows.filter(([, v]) => v), ...identity].map(([k, v]) => (
+      {[...rows.filter(([, v]) => v), ...extra, ...identity].map(([k, v]) => (
         <div key={k}>
           <dt>{k}</dt>
           <dd>{v}</dd>
@@ -367,5 +384,136 @@ export function FundingPanel({ f, error }: { f: Funding | null; error: string | 
         })}
       </tbody>
     </table>
+  );
+}
+
+export interface DecisionRow {
+  seq: number;
+  at: number;
+  trader: string;
+  traderName: string;
+  model: string;
+  current: number;
+  wanted: number;
+  final: number;
+  confidence: number;
+  status: string;
+  reasoning: string;
+  limits: string | null;
+  tx: string | null;
+  approval: {
+    id: string;
+    deltaUsd: number;
+    approver: string | null;
+    waiting: boolean;
+    signedHere: boolean;
+    typedData: {
+      domain: { name: string; version: string; chainId: number };
+      primaryType: 'ApproveTrade';
+      message: { trader: string; id: string; market: string; deltaCents: number; expires: number };
+    } | null;
+  } | null;
+}
+
+const STATUS: Record<string, string> = {
+  filled: 'Traded',
+  hold: 'Kept its position',
+  limit: 'Held back by a limit',
+  approval: 'Waiting for approval',
+  failed: 'Failed',
+  guard: 'Protected margin',
+};
+
+const position = (v: number) => (v === 0 ? 'None' : `${v > 0 ? 'Long' : 'Short'} ${usd(Math.abs(v))}`);
+
+/** The AI trader's decisions on this market, with its reasons; the named approver can approve large trades here. */
+export function TraderPanel({ rows, error, now, chainId, reload }: { rows: DecisionRow[] | null; error: string | null; now: number; chainId: number; reload: () => void }) {
+  const w = useWallet();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  if (error) return <Msg>{error}</Msg>;
+  if (!rows) return <Msg>Loading…</Msg>;
+  if (!rows.length) return <Msg>The AI trader has not decided anything on this market yet.</Msg>;
+  const base = explorer(chainId);
+
+  const approve = async (r: DecisionRow) => {
+    const td = r.approval?.typedData;
+    if (!td) return;
+    setBusy(r.approval!.id);
+    setMsg(null);
+    try {
+      const signature = await w.signTypedData({
+        domain: td.domain,
+        types: {
+          ApproveTrade: [
+            { name: 'trader', type: 'address' },
+            { name: 'id', type: 'string' },
+            { name: 'market', type: 'string' },
+            { name: 'deltaCents', type: 'int256' },
+            { name: 'expires', type: 'uint256' },
+          ],
+        },
+        primaryType: 'ApproveTrade',
+        message: { ...td.message, deltaCents: BigInt(td.message.deltaCents), expires: BigInt(td.message.expires) },
+      } as Parameters<typeof w.signTypedData>[0]);
+      await post('/approvals', { trader: r.trader, id: r.approval!.id, signature });
+      setMsg({ ok: true, text: 'Approved. The trader will place it within a few minutes.' });
+      reload();
+    } catch (e) {
+      setMsg({ ok: false, text: errText(e) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <>
+      <table className={s.tbl}>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Trader</th>
+            <th>Decision</th>
+            <th className={s.r}>Before</th>
+            <th className={s.r}>After</th>
+            <th className={s.r}>Confidence</th>
+            <th>Why</th>
+            <th className={s.r} />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const mine = !!w.address && !!r.approval?.approver && w.address.toLowerCase() === r.approval.approver.toLowerCase();
+            return (
+              <tr key={`${r.seq}`}>
+                <td className={s.dim}>{ago(r.at, now)}</td>
+                <td>{r.traderName}</td>
+                <td className={r.status === 'filled' ? s.up : r.status === 'failed' ? s.down : ''}>
+                  {STATUS[r.status] ?? r.status}
+                  {r.approval?.waiting ? ` (${r.approval.deltaUsd > 0 ? '+' : ''}${usd(r.approval.deltaUsd)})` : ''}
+                </td>
+                <td className={`${s.r} ${s.mono}`}>{position(r.current)}</td>
+                <td className={`${s.r} ${s.mono}`}>{position(r.final)}</td>
+                <td className={`${s.r} ${s.mono}`}>{Math.round(r.confidence * 100)}%</td>
+                <td>
+                  {r.reasoning}
+                  {r.limits ? <span className={s.dim}> Limit: {r.limits}</span> : null}
+                </td>
+                <td className={s.r}>
+                  {r.tx ? (
+                    <Ext href={base && `${base}/transaction/${r.tx}`}>View</Ext>
+                  ) : r.approval?.waiting && mine && !r.approval.signedHere ? (
+                    <button className={s.rowBtn} disabled={!!busy} onClick={() => approve(r)}>
+                      Approve
+                    </button>
+                  ) : null}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {msg && <p className={`${s.note} ${msg.ok ? s.up : s.down}`}>{msg.text}</p>}
+    </>
   );
 }

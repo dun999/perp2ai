@@ -47,7 +47,8 @@ export async function buyQuotes(o: {
   taker: Address;
   payer: Payer;
   maxFee: bigint;
-  asset?: Address;
+  /** dollar tokens to pay quote fees with, in order of preference (EVM address or Hedera id) */
+  assets?: string[];
   domain?: ReturnType<typeof perpDomain>;
 }): Promise<{ quotes: BoughtQuote[]; failures: QuoteFailure[] }> {
   const quotes: BoughtQuote[] = [];
@@ -59,7 +60,7 @@ export async function buyQuotes(o: {
     }
     try {
       const url = `${maker.endpoint}?market=${encodeURIComponent(o.market)}&size=${o.size}&taker=${o.taker}`;
-      const { response, paid } = await fetchWithPayment(url, { method: 'GET' }, o.payer, { maxAmount: o.maxFee, asset: o.asset });
+      const { response, paid } = await fetchWithPayment(url, { method: 'GET' }, o.payer, { maxAmount: o.maxFee, assets: o.assets });
       if (!response.ok) {
         failures.push({ maker, error: `${response.status} ${(await response.text()).slice(0, 120)}` });
         continue;
@@ -74,7 +75,7 @@ export async function buyQuotes(o: {
         failures.push({ maker, error: 'invalid quote signature' });
         continue;
       }
-      quotes.push({ maker, quote, signature: body.signature, fee: paid?.amount ?? 0n, feeTx: paid?.txHash });
+      quotes.push({ maker, quote, signature: body.signature, fee: paid?.amount ?? 0n, feeTx: paid?.transaction });
     } catch (e) {
       failures.push({ maker, error: (e as Error).message.slice(0, 160) });
     }

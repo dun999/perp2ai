@@ -1,7 +1,7 @@
 import { getAddress, type Address } from 'viem';
 import { WAD, agentName, registeredAgents } from '@perp2ai/core';
 import { listedMarket } from './trading';
-import { namesConfig } from './agents';
+import { namesConfig, v2Source } from './agents';
 import { pub } from './server';
 
 /**
@@ -17,7 +17,7 @@ export async function marketPositions(name: string) {
   const cfg = namesConfig();
   const byOwner = new Map<Address, string>();
   if (cfg) {
-    const regs = await registeredAgents(cfg.client, cfg.registrar, cfg.startBlock).catch(() => []);
+    const regs = await registeredAgents(cfg.client, cfg.registrar, cfg.startBlock, v2Source(cfg)).catch(() => []);
     for (const r of regs) byOwner.set(getAddress(r.owner), agentName(r.label, cfg.parent));
   }
 

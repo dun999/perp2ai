@@ -101,3 +101,77 @@ export interface QuoteResponse {
   quote: Jsonify<Quote>;
   signature: Hex;
 }
+
+/**
+ * The AI trader's decision log on HCS: one message per decision round. Sizes are signed dollar
+ * notionals (+ long, - short). Each message stays under one HCS chunk (1 KB).
+ */
+export interface DecisionMessage {
+  type: 'perp2ai.decision';
+  trader: Address;
+  /** ENS-style display name, e.g. trader-0 */
+  name: string;
+  at: number;
+  model: string;
+  /** dollars of AI and x402 spend for this round */
+  cost: number;
+  equity: number;
+  /** equity at the start of the UTC day, for the daily loss limit */
+  dayStart: number;
+  summary: string;
+  decisions: {
+    /** market name */
+    m: string;
+    /** current, wanted by the model, and after the limits */
+    cur: number;
+    want: number;
+    fin: number;
+    /** model confidence 0..1 */
+    conf: number;
+    /** filled | hold | limit | approval | failed | guard */
+    s: string;
+    /** why, in the model's words (trimmed) */
+    why: string;
+    /** what the limits changed, if anything */
+    lim?: string;
+    tx?: string;
+    /** approval request: id, expiry, the signed dollar change, and once approved the person's signature */
+    ap?: { id: string; exp: number; usd: number; sig?: Hex };
+  }[];
+  /** services the trader paid to test before deciding */
+  probes?: { m: string; ok: boolean; usd: number; ms: number; tx?: string }[];
+  /** who may approve large trades */
+  approver?: Address;
+}
+
+/** A person's approval of a large trade (the trader also accepts it from Perp2AI's approval inbox). */
+export interface ApprovalMessage {
+  type: 'perp2ai.approval';
+  trader: Address;
+  id: string;
+  market: string;
+  deltaUsd: number;
+  expires: number;
+  approver: Address;
+  signature: Hex;
+}
+
+export const approvalTypes = {
+  ApproveTrade: [
+    { name: 'trader', type: 'address' },
+    { name: 'id', type: 'string' },
+    { name: 'market', type: 'string' },
+    { name: 'deltaCents', type: 'int256' },
+    { name: 'expires', type: 'uint256' },
+  ],
+} as const;
+
+export const approvalDomain = (chainId: number) => ({ name: 'Perp2AI Trader', version: '1', chainId }) as const;
+
+export const approvalMessage = (a: { trader: Address; id: string; market: string; deltaUsd: number; expires: number }) => ({
+  trader: a.trader,
+  id: a.id,
+  market: a.market,
+  deltaCents: BigInt(Math.round(a.deltaUsd * 100)),
+  expires: BigInt(a.expires),
+});

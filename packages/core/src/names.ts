@@ -1,4 +1,6 @@
 import {
+  decodeAbiParameters,
+  encodeFunctionData,
   getAddress,
   namehash,
   zeroAddress,
@@ -12,6 +14,7 @@ import {
 } from 'viem';
 import { normalize } from 'viem/ens';
 import { agentRegistrarAbi, nameRegistryAbi } from './abis';
+import { dnsEncode, ensResolve, ensResolverOf, ensV2Owner, permissionedResolverAbi } from './ensv2';
 
 /** Read side of ENS as Perp2AI uses it. */
 export interface NameService {
@@ -133,6 +136,57 @@ export class RegistrarNameWriter implements NameWriter {
   ) {}
   setText(name: string, key: string, value: string) {
     return this.wallet.writeContract({ address: this.registrar, abi: agentRegistrarAbi, functionName: 'setText', args: [nodeOf(name), key, value] });
+  }
+}
+
+/**
+ * Agent names on ENS with ENSv2: a name moved to (or claimed in) perp2ai.eth's ENSv2 registry has its
+ * own resolver; the rest are served by the earlier wildcard registrar. Records are read through the
+ * Universal Resolver, which finds the right resolver for either kind.
+ */
+export class AgentNamesV2 implements NameService {
+  kind = 'ens' as const;
+  private legacy: RegistrarNames;
+  constructor(
+    private client: PublicClient,
+    registrar: Address,
+  ) {
+    this.legacy = new RegistrarNames(client, registrar, 'ens');
+  }
+  async owner(name: string) {
+    return (await ensV2Owner(this.client, name)) ?? this.legacy.owner(name);
+  }
+  async addr(name: string) {
+    const r = await ensResolve(this.client, name, encodeFunctionData({ abi: permissionedResolverAbi, functionName: 'addr', args: [nodeOf(name), 60n] }));
+    if (!r) return this.legacy.addr(name);
+    const [raw] = decodeAbiParameters([{ type: 'bytes' }], r);
+    return raw.length === 42 ? nz(raw as Address) : this.legacy.addr(name);
+  }
+  async text(name: string, key: string) {
+    const r = await ensResolve(this.client, name, encodeFunctionData({ abi: permissionedResolverAbi, functionName: 'text', args: [nodeOf(name), key] }));
+    if (!r) return this.legacy.text(name, key);
+    const [v] = decodeAbiParameters([{ type: 'string' }], r);
+    return v || null;
+  }
+}
+
+/**
+ * Writes on agent names: through the name's own ENSv2 resolver when it has one (the writer must hold the
+ * setter role for that key), else through the earlier registrar.
+ */
+export class AgentNameWriterV2 implements NameWriter {
+  private legacy: RegistrarNameWriter;
+  constructor(
+    private wallet: WalletClient<Transport, Chain, Account>,
+    private client: PublicClient,
+    private registrar: Address,
+  ) {
+    this.legacy = new RegistrarNameWriter(wallet, registrar);
+  }
+  async setText(name: string, key: string, value: string) {
+    const resolver = await ensResolverOf(this.client, name);
+    if (!resolver || getAddress(resolver) === getAddress(this.registrar)) return this.legacy.setText(name, key, value);
+    return this.wallet.writeContract({ address: resolver, abi: permissionedResolverAbi, functionName: 'setText', args: [dnsEncode(name), key, value] });
   }
 }
 

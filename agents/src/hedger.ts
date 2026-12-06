@@ -50,7 +50,7 @@ await every(pace(4000, 300_000), async () => {
   if (r.status !== 'success') return;
   const units = Number(-target) / Number(WAD);
   const disclosure = `short ${units.toFixed(2)} of daily revenue (cap 1.00 = ${fmtUsd(m.index)})`;
-  await c.pub.waitForTransactionReceipt({ hash: await c.nameWriter.setText(name, RECORDS.hedge, disclosure) });
+  await c.namesPub.waitForTransactionReceipt({ hash: await c.nameWriter.setText(name, RECORDS.hedge, disclosure) });
   c.log(`${name}: hedged, ${disclosure}, disclosed in ${RECORDS.hedge}`);
   done = true;
 });

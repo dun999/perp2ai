@@ -17,14 +17,10 @@ export function chainFor(chainId: number, rpcUrl?: string): Chain {
   } as Chain);
 }
 
-/** x402 network label for a chain id. */
-export const networkName = (chainId: number) =>
-  chainId === 296 ? 'hedera-testnet' : chainId === 295 ? 'hedera-mainnet' : chainId === 31337 ? 'perp2ai-local' : `eip155:${chainId}`;
+/** x402 network id (CAIP-2) for a chain id. */
+export const networkName = (chainId: number) => (chainId === 296 ? 'hedera:testnet' : chainId === 295 ? 'hedera:mainnet' : `eip155:${chainId}`);
 
 export function publicClientFor(chainId: number, rpcUrl?: string): PublicClient {
   const chain = chainFor(chainId, rpcUrl);
   return createPublicClient({ chain, pollingInterval: chainId === 31337 ? 150 : 1500, transport: http(rpcUrl ?? chain.rpcUrls.default.http[0]) }) as PublicClient;
 }
-
-export const explorerTx = (chainId: number, hash: string) =>
-  chainId === 296 ? `https://hashscan.io/testnet/transaction/${hash}` : chainId === 295 ? `https://hashscan.io/mainnet/transaction/${hash}` : null;

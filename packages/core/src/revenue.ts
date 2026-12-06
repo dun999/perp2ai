@@ -91,18 +91,27 @@ interface MirrorTx {
   result: string;
   token_transfers?: { token_id: string; account: string; amount: number }[];
   transfers?: { account: string; amount: number }[];
+  charged_tx_fee?: number;
 }
+
+/** The account that paid a transaction's fee: the prefix of its id (0.0.n-seconds-nanos). */
+const feePayerOf = (tx: MirrorTx) => tx.transaction_id.split('-')[0];
 
 /**
  * Hedera's public payment records through the mirror node REST API. USDC on Hedera is an HTS
- * token, so revenue is read from each transaction's token transfers.
+ * token, so revenue is read from each transaction's token transfers. Every listed dollar token
+ * counts (the test token and Circle's testnet USDC, both 6 decimals). An x402 facilitator pays the
+ * fee of a payment it settles, so the payer is the account the tokens leave, not the fee payer.
  */
 export class MirrorRevenue implements RevenueSource {
   private ids = new Map<string, string>();
+  private tokens: Set<string>;
   constructor(
     private mirror: string,
-    private usdcTokenId: string,
-  ) {}
+    usdcTokenIds: string | string[],
+  ) {
+    this.tokens = new Set((Array.isArray(usdcTokenIds) ? usdcTokenIds : usdcTokenIds.split(',')).map((t) => t.trim()).filter(Boolean));
+  }
 
   private async get<T>(path: string): Promise<T> {
     const r = await fetch(path.startsWith('http') ? path : `${this.mirror}${path}`);
@@ -146,11 +155,13 @@ export class MirrorRevenue implements RevenueSource {
     const txs = await this.txs(id, `transactiontype=CRYPTOTRANSFER&order=asc&limit=100&timestamp=${lower}&timestamp=lt:${until + 1}`);
     const out: Payment[] = [];
     for (const tx of txs) {
-      const tt = (tx.token_transfers ?? []).filter((t) => t.token_id === this.usdcTokenId);
-      const credit = tt.find((t) => t.account === id && t.amount > 0);
-      const debits = tt.filter((t) => t.amount < 0);
-      if (!credit || debits.length !== 1) continue;
-      out.push({ from: debits[0].account, to: id, amount: BigInt(credit.amount), timestamp: Number(tx.consensus_timestamp.split('.')[0]), id: tx.transaction_id });
+      for (const token of this.tokens) {
+        const tt = (tx.token_transfers ?? []).filter((t) => t.token_id === token);
+        const credit = tt.find((t) => t.account === id && t.amount > 0);
+        const debits = tt.filter((t) => t.amount < 0);
+        if (!credit || debits.length !== 1) continue;
+        out.push({ from: debits[0].account, to: id, amount: BigInt(credit.amount), timestamp: Number(tx.consensus_timestamp.split('.')[0]), id: tx.transaction_id });
+      }
     }
     return { payments: out, cursor: txs.at(-1)?.consensus_timestamp ?? cursor };
   }
@@ -161,7 +172,10 @@ export class MirrorRevenue implements RevenueSource {
     const recent = await this.txs(party, 'order=desc&limit=100', 1);
     const fundedBy = new Set<string>();
     for (const tx of earliest) {
-      const moves = [...(tx.transfers ?? []), ...(tx.token_transfers ?? [])];
+      // a fee payer (an x402 facilitator, say) that moved nothing but its fee did not fund the party
+      const fee = tx.charged_tx_fee ?? 0;
+      const hbar = (tx.transfers ?? []).filter((m) => !(m.account === feePayerOf(tx) && -m.amount <= fee));
+      const moves = [...hbar, ...(tx.token_transfers ?? [])];
       if (moves.some((m) => m.account === party && m.amount > 0)) {
         for (const m of moves) if (m.amount < 0 && m.account !== party) fundedBy.add(m.account);
       }

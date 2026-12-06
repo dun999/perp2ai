@@ -32,7 +32,7 @@ export async function requestQuotes(market: string, size: bigint, taker: Address
   const makers = (await discoverMakers(pub(), d.perp, ns))
     .filter(m => m.address.toLowerCase() !== taker.toLowerCase())
     .map(m => ({ ...m, endpoint: route(m.endpoint) }));
-  const { quotes, failures } = await buyQuotes({ makers, market, size, taker, payer, maxFee: usdc(0.1), asset: d.usdc, domain: perpDomain(CHAIN_ID, d.perp) });
+  const { quotes, failures } = await buyQuotes({ makers, market, size, taker, payer, maxFee: usdc(0.1), assets: [d.usdc], domain: perpDomain(CHAIN_ID, d.perp) });
   const { timestamp } = await pub().getBlock();
   const current = quotes.filter(q => q.quote.expiry >= timestamp);
   return { quotes: current, failures, expired: quotes.length - current.length };

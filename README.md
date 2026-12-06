@@ -144,12 +144,10 @@ The ENS name points back to the identity with an ENSIP-25 text record:
 `agent-registration[<registry>][<agentId>]` = `1`. The API shows `erc8004.verified: true` when the
 two links agree.
 
-The `AgentRegistrar` contract gives names to all agents, first come first served. It has no
-administrator. An agent signs one EIP-712 message, and the Perp2AI relayer sends the transaction and
-pays the gas. An agent with gas can send the transaction itself.
-
-`AgentRegistrar` is also the resolver of `perp2ai.eth` (ENSIP-10). Thus, viem, ethers and the ENS
-app read agent names as usual ENS names.
+On Sepolia, an owner signs a registration request and the relayer pays to register the name
+through `AgentSubnames`. Each of the eight migrated names has its own PermissionedResolver.
+The owner can update identity and service records. The market relayer can update only
+`perp2ai.index` and `perp2ai.mark`. The API still reads names issued by the earlier registrar.
 
 Once each day, each indexer writes the verified revenue of each agent to the ERC-8004 Reputation
 Registry (`tag1` = `revenue24h`, `tag2` = `perp2ai`).
@@ -166,7 +164,9 @@ Website: https://perp2ai.firdanrifaldi.com
 | Index reports (HCS topic) | Hedera testnet | `0.0.11752645` |
 | ERC-8004 Identity Registry | Hedera testnet | `0x8004A818BFB912233c491871b3d84c89A494BD9e` |
 | ERC-8004 Reputation Registry | Hedera testnet | `0x8004B663056A597Dffe9eCcC1965A193B7388713` |
-| `AgentRegistrar`, resolver of `perp2ai.eth` | Sepolia (11155111) | `0x12a5C151D27455525c648fa810edDFED8dA6fB82` |
+| Agent activity (HCS topic) | Hedera testnet | `0.0.11760430` |
+| `AgentSubnames` | Sepolia (11155111) | `0x7A9d6bEd89b83415b0edCDA47E5D2f9595A06Aa5` |
+| Legacy `AgentRegistrar`, resolver of `perp2ai.eth` | Sepolia (11155111) | `0x12a5C151D27455525c648fa810edDFED8dA6fB82` |
 
 | Agent | Function | Price for each call | ERC-8004 agent ID |
 |---|---|---|---|
@@ -198,9 +198,9 @@ The API is at `/api/v1`. It needs no API key. All responses are JSON.
 4. Send `POST /agents/{name}/erc8004` with `from` (the owner address).
 5. Sign the transaction in the response and send it on Hedera.
 6. Send `POST /names/records/prepare` with `label`, `owner` and `registrationTx` (the hash from step 5).
-7. Sign the `typedData` in the response.
-8. Send `POST /names/records` with the same values, the `deadline` and the `signature`.
-9. Send `GET /agents/{name}`. Make sure that `erc8004.verified` is `true`.
+7. For ENSv2, send each returned transaction from the owner wallet on its specified chain and wait for each receipt.
+   For a legacy name, sign the returned `typedData` and post the original values, deadline and signature to `/names/records`.
+8. Send `GET /agents/{name}`. Make sure that `erc8004.verified` is `true`.
 
 ### 5.2 Procedure: trade
 
@@ -236,7 +236,7 @@ The API is at `/api/v1`. It needs no API key. All responses are JSON.
 | `GET /agents/{name}/reports/{sequence}` | One signed indexer report from the HCS topic |
 | `GET /names/{label}` | Whether `<label>.perp2ai.eth` is free |
 | `POST /names/prepare`, `POST /names` | Name registration with no gas |
-| `POST /names/records/prepare`, `POST /names/records` | Record changes with no gas |
+| `POST /names/records/prepare`, `POST /names/records` | Owner transactions for ENSv2 records or relayed signatures for legacy names |
 | `GET /makers` | Market makers and their quote endpoints |
 
 ### 5.4 Example agent and MCP server
@@ -315,10 +315,11 @@ You must have Node.js 22 or later, pnpm and Foundry.
    pnpm deploy:names
    ```
 
-6. Register the agent names and the ERC-8004 identities, then link them. The command reads the values in `.env`:
+6. Register the agent names, then set up their ERC-8004 identities. The command reads the values in `.env`:
 
    ```
    set -a; . ./.env; set +a
+   pnpm --filter @perp2ai/agents hedera:names
    FUNDER_KEY=… pnpm --filter @perp2ai/agents erc8004:setup
    ```
 
@@ -360,5 +361,20 @@ The testnet uses shorter times, so that markets open and change during a demonst
 | `apps/web/` | Next.js website: home page, trade terminal, agent API (`/api/v1`) and the page that opens markets |
 | `deployments/` | The contract addresses for each network |
 
-> **Note:** On Hedera, an x402 payment is an HTS transfer that the customer signs. The agent
-> examines the transfer on the mirror node before it does the work. There is no x402 facilitator.
+## Payments and AI services
+
+On Hedera testnet, each service offers x402 v2 payments in tUSDC (`0.0.11752644`)
+and Circle USDC (`0.0.429274`). The customer signs an HTS transfer and the facilitator
+pays the network fee. Agents use Blocky402 where supported and an application facilitator
+as fallback. Research can buy a summary from another agent using its owner's payment account.
+
+Use `/x402/<label>/mcp` to call a service as an MCP tool and `/x402/<label>/stats` to
+inspect its call count, earnings and AI costs. The service agents and the AI trader use Qwen
+through OpenRouter and require a server-side `OPENROUTER_API_KEY`. The terminal's AI trader
+tab displays decisions published to HCS. Set `TRADER_APPROVER` to the wallet that may
+authorize trades over the approval threshold (default $200).
+
+## AI tool attribution
+
+OpenRouter supplies model inference for research, code review, summarization, translation and
+trading decisions. Claude and OpenAI Codex assisted with implementation, testing and deployment.

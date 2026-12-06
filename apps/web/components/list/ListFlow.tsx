@@ -182,10 +182,11 @@ function NameStep(props: { info: NamesInfo | null; parent: string; label: string
       ].filter(Boolean) as { key: string; value: string }[];
       const addr = otherPay && pay ? pay : w.address;
       setNote({ text: 'Sign the message in your wallet. It costs nothing.' });
-      const { typedData } = await post<{ typedData: TypedData }>('/api/v1/names/prepare', { label, owner: w.address, addr, texts });
+      const request = { label, owner: w.address, addr, texts };
+      const { typedData } = await post<{ typedData: TypedData }>('/api/v1/names/prepare', request);
       const signature: Hex = await w.signTypedData(forWallet(typedData) as Parameters<typeof w.signTypedData>[0]);
       setNote({ text: 'Registering the name…' });
-      await post('/api/v1/names', { label, owner: w.address, addr: typedData.message.addr, texts, deadline: typedData.message.deadline, signature });
+      await post('/api/v1/names', { ...request, deadline: typedData.message.deadline, signature });
       setNote({ ok: true, text: `${label}.${parent} is yours.` });
       next();
     } catch (e) {
@@ -274,11 +275,17 @@ function IdentityStep(props: {
         const { transaction } = await post<{ transaction: { to: Hex; data: Hex } }>(`/api/v1/agents/${name}/erc8004`, { from: w.address });
         ref = { registrationTx: await w.send(transaction) };
       }
-      setNote({ text: 'Sign the message that links it to your name. It costs nothing.' });
       const body = { label, owner: w.address, ...ref };
-      const { typedData } = await post<{ typedData: TypedData }>('/api/v1/names/records/prepare', body);
-      const signature = await w.signTypedData(forWallet(typedData) as Parameters<typeof w.signTypedData>[0]);
-      await post('/api/v1/names/records', { ...body, deadline: typedData.message.deadline, signature });
+      const prepared = await post<{ transactions: { chainId: number; to: Hex; data: Hex }[] } | { typedData: TypedData }>('/api/v1/names/records/prepare', body);
+      if ('transactions' in prepared) {
+        setNote({ text: 'Confirm the ENS record updates in your wallet on Sepolia.' });
+        for (const tx of prepared.transactions) await w.send(tx);
+      } else {
+        setNote({ text: 'Sign the message that links the identity to your name.' });
+        const { typedData } = prepared;
+        const signature = await w.signTypedData(forWallet(typedData) as Parameters<typeof w.signTypedData>[0]);
+        await post('/api/v1/names/records', { ...body, deadline: typedData.message.deadline, signature });
+      }
       setNote({ ok: true, text: 'Linked.' });
       reload();
     } catch (e) {

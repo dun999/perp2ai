@@ -14,13 +14,12 @@ import {
   perpMarketAbi,
   quoteToJson,
   quoteTypes,
-  requirements,
   usdc,
   mockUsdcAbi,
   fmtUsd,
   type Quote,
   type QuoteResponse, MAX_ALLOWANCE,} from '@perp2ai/core';
-import { argInt, chainNow, ctx, every, pace, paymentTimeout, verifierFor, TOKEN_NAME } from './lib/ctx';
+import { argInt, chainNow, ctx, every, pace, paymentsFor } from './lib/ctx';
 import { json, serve, x402 } from './lib/http';
 
 const demo = DEMO_MAKERS[argInt('MAKER', 0)];
@@ -30,7 +29,7 @@ const spreadBps = argInt('SPREAD_BPS', demo.spreadBps);
 const fee = usdc(Number(process.env.QUOTE_FEE ?? demo.quoteFee));
 const c = ctx({ name, keyIndex: demo.index, keyEnv: 'MAKER_KEY' });
 const me = c.wallet.account.address;
-const verifier = verifierFor(c);
+const payments = await paymentsFor(c);
 // the local chain runs an hour every few seconds, so quotes there live for hours of chain time
 const ttl = argInt('QUOTE_TTL', c.mode === 'local' ? 6 * 3600 : 180);
 const BPS = 10_000n;
@@ -114,12 +113,16 @@ serve(port, async (req) => {
   const capFloor = m.index > 0n ? (minOiCap * WAD) / m.index : 0n;
   if (longOIAfter > m.longOI && longOIAfter > (capFloor > capRevenue ? capFloor : capRevenue)) return json({ error: 'open interest cap reached' }, 409);
 
-  const gate = await x402(
-    req,
-    requirements({ price: fee, payTo: me, asset: c.dep.usdc, network: c.network, timeoutSec: paymentTimeout(c), resource: process.env.PUBLIC_URL ? `${process.env.PUBLIC_URL.replace(/\/$/, '')}/quote${url.search}` : url.toString(), description: `${name}: firm quote on ${marketName}`, tokenName: TOKEN_NAME }),
-    verifier,
-  );
+  const resource = {
+    url: process.env.PUBLIC_URL ? `${process.env.PUBLIC_URL.replace(/\/$/, '')}/quote${url.search}` : url.toString(),
+    description: `${name}: firm quote on ${marketName}`,
+    mimeType: 'application/json',
+    serviceName: name,
+  };
+  const gate = await x402(req, resource, await payments.accepts(fee, me), payments.facilitator);
   if (!gate.paid) return gate.response;
+  const paid = await gate.settle();
+  if (!paid.ok) return paid.response;
 
   const { p } = await price(market, size);
   const quote: Quote = {
@@ -133,10 +136,11 @@ serve(port, async (req) => {
   };
   const signature = await c.wallet.signTypedData({ domain: perpDomain(c.chainId, c.dep.perp), types: quoteTypes, primaryType: 'Quote', message: quote });
   const body: QuoteResponse = { maker: me, makerName: name, quote: quoteToJson(quote), signature };
-  c.log(`quote ${marketName} ${size > 0n ? 'buy' : 'sell'} ${(Number(size < 0n ? -size : size) / 1e18).toFixed(3)} @ ${fmtUsd(p)} (fee paid ${gate.settle.transaction.slice(0, 10)})`);
-  return json(body, 200, gate.header);
+  c.log(`quote ${marketName} ${size > 0n ? 'buy' : 'sell'} ${(Number(size < 0n ? -size : size) / 1e18).toFixed(3)} @ ${fmtUsd(p)} (fee paid ${paid.settle.transaction})`);
+  return json(body, 200, paid.header);
 });
 
 await ensureRegistered();
 c.log(`${name} quoting on :${port}, spread ${spreadBps / 100}%, ${Number(fee) / 1e6} USDC per quote`);
+for (const r of payments.routes) c.log(`x402: ${r.asset} settles via ${r.via} (fee payer ${r.feePayer})`);
 await every(pace(5000, 120_000), ensureCollateral);

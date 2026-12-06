@@ -538,29 +538,12 @@
   border-radius: 2px;
   background: var(--green-deep);
 }
-.secondary {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 38px;
-  border-radius: 4px;
-  background: var(--panel-2);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 500;
-}
-.secondary:hover {
-  background: var(--panel-3);
-}
 
 /* TradePanel's shared controls on dark */
 .ticket :global(h2) {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.4;
-}
-.ticket :global(.panel-head) {
-  min-height: 0;
 }
 .ticket :global(.btn) {
   height: 40px;
@@ -579,17 +562,6 @@
   background: var(--panel-2);
   color: var(--ink-3);
 }
-.ticket :global(.btn.sm) {
-  height: 30px;
-  font-size: 12px;
-}
-.ticket :global(.input) {
-  height: 38px;
-  border: 0;
-  border-radius: 4px;
-  background: var(--panel-2);
-  font-size: 13px;
-}
 .ticket :global(.seg) {
   padding: 3px;
   border-radius: 4px;
@@ -599,29 +571,6 @@
   height: 34px;
   border-radius: 3px;
   font-size: 13px;
-}
-.ticket :global(.kv) {
-  font-size: 13px;
-}
-.ticket :global(.kv dt) {
-  color: var(--ink-3);
-}
-.ticket :global(.field label),
-.ticket :global(.control-head label) {
-  color: var(--ink-3);
-  font-size: 12px;
-}
-.ticket :global(.quote) {
-  background: var(--panel-2);
-}
-.ticket :global(.quote.best) {
-  box-shadow: inset 0 0 0 1px var(--ink-3);
-}
-.ticket :global(.muted),
-.ticket :global(.note) {
-  color: var(--ink-3);
-  font-size: 12px;
-  line-height: 1.5;
 }
 .ticket :global(.msg) {
   font-size: 13px;
@@ -649,13 +598,6 @@
   font-size: 13px;
   line-height: 1.5;
 }
-.obMargin {
-  display: grid;
-  gap: 8px;
-  padding: 12px;
-  border-radius: 6px;
-  background: var(--panel-2);
-}
 .obRow {
   display: flex;
   align-items: baseline;
@@ -675,13 +617,6 @@
   font-size: 12px;
   line-height: 1.5;
 }
-.ticket :global(.btn).onGrey {
-  background: var(--panel);
-  color: var(--ink);
-}
-.ticket :global(.btn).onGrey:hover {
-  background: var(--panel-3);
-}
 .obLabel {
   margin-bottom: -6px;
   color: var(--ink-3);
@@ -694,9 +629,6 @@
   height: 40px;
   border-radius: 4px;
   background: var(--panel-2);
-}
-.obMargin .obInput {
-  background: var(--panel);
 }
 .obInput:focus-within {
   outline: 2px solid var(--accent);

@@ -10,3 +10,9 @@ deployments/31337.json
 *.log
 .local
 .env.server
+*.tsbuildinfo
+
+# Local agent instructions, handoff notes and pitch materials
+[Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]
+/docs/handoff/
+*[Pp][Ii][Tt][Cc][Hh]*.[Pp][Dd][Ff]

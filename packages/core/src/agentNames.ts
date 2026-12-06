@@ -30,9 +30,6 @@ export const registerTypes = {
 export const registrarDomain = (chainId: number, verifyingContract: Address) =>
   ({ name: 'Perp2AI Agent Names', version: '1', chainId, verifyingContract }) as const;
 
-/** ENSIP-11 coin type for an EVM chain, e.g. Hedera testnet (296) -> 2147483944. */
-export const evmCoinType = (chainId: number) => BigInt((0x80000000 | chainId) >>> 0);
-
 export const MAX_AGENT_TEXTS = 12;
 
 /** Same rule as AgentRegistrar.validLabel: 3-63 of a-z 0-9 -, no hyphen at the ends or in positions 3-4. */

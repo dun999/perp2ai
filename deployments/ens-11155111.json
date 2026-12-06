@@ -2,5 +2,8 @@
   "agentParent": "perp2ai.eth",
   "chainId": 11155111,
   "registrar": "0x12a5C151D27455525c648fa810edDFED8dA6fB82",
-  "startBlock": 12279099
+  "startBlock": 12279099,
+  "userRegistry": "0x799eddd4785209b1D8134b4133591E20C4A02104",
+  "subnames": "0x7A9d6bEd89b83415b0edCDA47E5D2f9595A06Aa5",
+  "subnamesStartBlock": 12281546
 }

@@ -13,50 +13,87 @@ import {
 } from 'viem';
 
 /**
- * x402: HTTP 402 Payment Required for machine payments.
+ * x402 v2: HTTP 402 Payment Required for machine payments (https://x402.org).
  *
- * The server answers an unpaid request with 402 and a list of accepted payment requirements.
- * The client pays and retries with an `X-PAYMENT` header; the server verifies and returns the
- * resource with an `X-PAYMENT-RESPONSE` header. No facilitator: on Hedera a payment is a native HTS
- * token transfer, checked against the mirror node by its transaction id; on the local chain it is an
- * ERC-20 transfer, checked against its receipt.
+ * An unpaid request gets 402 with a base64 `PAYMENT-REQUIRED` header (and the same object as the
+ * body) listing what the server accepts. The client signs a payment and retries with a
+ * `PAYMENT-SIGNATURE` header; the server has a facilitator verify and settle it and answers with a
+ * `PAYMENT-RESPONSE` header.
+ *
+ * On Hedera this is the standard `exact` scheme with the `cryptoTransfer` method: the client signs a
+ * TransferTransaction whose fee payer (`transactionId.accountId`) is the facilitator's account named
+ * in `extra.feePayer`, and the facilitator adds its signature and submits it. Payers need tokens, not
+ * HBAR. Any x402 facilitator for `hedera:testnet` works, e.g. Blocky402.
+ *
+ * The local Anvil stack uses a development variant: the client sends the ERC-20 transfer itself and
+ * the payload names the transaction hash.
  */
-export const X402_VERSION = 1;
-export const PAYMENT_HEADER = 'X-PAYMENT';
-export const PAYMENT_RESPONSE_HEADER = 'X-PAYMENT-RESPONSE';
+export const X402_VERSION = 2;
+export const PAYMENT_REQUIRED_HEADER = 'PAYMENT-REQUIRED';
+export const PAYMENT_HEADER = 'PAYMENT-SIGNATURE';
+export const PAYMENT_RESPONSE_HEADER = 'PAYMENT-RESPONSE';
+/** MCP transport keys (x402 transports-v2/mcp.md) */
+export const MCP_PAYMENT_META = 'x402/payment';
+export const MCP_PAYMENT_RESPONSE_META = 'x402/payment-response';
+
+export interface ResourceInfo {
+  url: string;
+  description: string;
+  mimeType: string;
+  serviceName?: string;
+}
 
 export interface PaymentRequirements {
   scheme: 'exact';
+  /** CAIP-2: hedera:testnet, hedera:mainnet, eip155:31337 */
   network: string;
-  maxAmountRequired: string;
-  resource: string;
-  description: string;
-  mimeType: string;
-  payTo: Address;
+  /** atomic units */
+  amount: string;
+  /** Hedera token id (0.0.n) or ERC-20 address */
+  asset: string;
+  /** Hedera account id (0.0.n) or EVM address */
+  payTo: string;
   maxTimeoutSeconds: number;
-  asset: Address;
   extra?: Record<string, unknown>;
 }
 
 export interface PaymentRequired {
   x402Version: number;
   error?: string;
+  resource: ResourceInfo;
   accepts: PaymentRequirements[];
+  extensions?: Record<string, unknown>;
 }
 
 export interface PaymentPayload {
   x402Version: number;
-  scheme: 'exact';
-  network: string;
-  /** txHash for an EVM transfer, transactionId (e.g. 0.0.123@1700000000.000000001) for an HTS transfer */
-  payload: { txHash?: Hex; transactionId?: string; from: Address };
+  resource?: ResourceInfo;
+  accepted: PaymentRequirements;
+  /** Hedera: { transaction: base64 partially signed TransferTransaction }; local: { transaction: 0x hash } */
+  payload: { transaction: string; [k: string]: unknown };
+  extensions?: Record<string, unknown>;
+}
+
+export interface VerifyResponse {
+  isValid: boolean;
+  invalidReason?: string;
+  payer?: string;
 }
 
 export interface SettleResponse {
   success: boolean;
+  errorReason?: string;
+  /** Hedera transaction id (0.0.n@s.ns) or EVM transaction hash */
   transaction: string;
   network: string;
-  payer: Address;
+  payer?: string;
+  amount?: string;
+}
+
+/** Verifies and settles payments: a remote x402 facilitator or one run in this process. */
+export interface Facilitator {
+  verify(payload: PaymentPayload, req: PaymentRequirements): Promise<VerifyResponse>;
+  settle(payload: PaymentPayload, req: PaymentRequirements): Promise<SettleResponse>;
 }
 
 const enc = (o: unknown) => {
@@ -73,44 +110,6 @@ const dec = <T>(s: string): T => {
 export const encodeX402 = enc;
 export const decodeX402 = dec;
 
-export function requirements(o: {
-  price: bigint;
-  payTo: Address;
-  asset: Address;
-  network: string;
-  resource: string;
-  description: string;
-  mimeType?: string;
-  timeoutSec?: number;
-  tokenName?: string;
-}): PaymentRequirements {
-  return {
-    scheme: 'exact',
-    network: o.network,
-    maxAmountRequired: o.price.toString(),
-    resource: o.resource,
-    description: o.description,
-    mimeType: o.mimeType ?? 'application/json',
-    payTo: o.payTo,
-    maxTimeoutSeconds: o.timeoutSec ?? 300,
-    asset: o.asset,
-    extra: { name: o.tokenName ?? 'USD Coin', decimals: 6, ...(hederaTokenId(o.asset) && o.network.startsWith('hedera') ? { tokenId: hederaTokenId(o.asset) } : {}) },
-  };
-}
-
-export const paymentRequired = (req: PaymentRequirements, error = 'X-PAYMENT header is required'): PaymentRequired => ({
-  x402Version: X402_VERSION,
-  error,
-  accepts: [req],
-});
-
-export type VerifyResult = { ok: true; settle: SettleResponse } | { ok: false; error: string };
-
-/** Checks an X-PAYMENT header against the payment requirements it answers. */
-export interface Verifier {
-  verify(header: string | null | undefined, req: PaymentRequirements): Promise<VerifyResult>;
-}
-
 /** Hedera token id (0.0.n) behind a long-zero EVM address, or null for an ordinary address. */
 export function hederaTokenId(address: string): string | null {
   const a = address.toLowerCase();
@@ -118,158 +117,179 @@ export function hederaTokenId(address: string): string | null {
   return `0.0.${BigInt('0x' + a.slice(-16))}`;
 }
 
+/** Long-zero EVM address of a Hedera entity id (0.0.n). */
+export function hederaEvmAddress(id: string): Address {
+  const n = BigInt(id.split('.')[2]);
+  return getAddress(`0x${n.toString(16).padStart(40, '0')}`);
+}
+
+/** The x402 asset id: 0.0.n for an HTS token on Hedera, the ERC-20 address elsewhere. */
+export const assetId = (network: string, address: string) =>
+  network.startsWith('hedera:') ? (hederaTokenId(address) ?? address) : getAddress(address);
+
+const sameAsset = (a: string, b: string) => a.toLowerCase() === b.toLowerCase() || hederaTokenId(a) === b || hederaTokenId(b) === a;
+
 /** 0.0.123@1700000000.000000001 → 0.0.123-1700000000-000000001, the mirror node's form. */
 export const mirrorTxId = (id: string) => id.replace('@', '-').replace(/\.(\d+)$/, '-$1');
 
-/** Verifies X-PAYMENT headers against ERC-20 transfers in EVM receipts. Each payment is accepted once. */
-export class PaymentVerifier implements Verifier {
+export function requirements(o: {
+  price: bigint;
+  payTo: string;
+  asset: string;
+  network: string;
+  timeoutSec?: number;
+  extra?: Record<string, unknown>;
+}): PaymentRequirements {
+  return {
+    scheme: 'exact',
+    network: o.network,
+    amount: o.price.toString(),
+    asset: o.asset,
+    payTo: o.payTo,
+    maxTimeoutSeconds: o.timeoutSec ?? 180,
+    ...(o.extra ? { extra: o.extra } : {}),
+  };
+}
+
+export const paymentRequired = (resource: ResourceInfo, accepts: PaymentRequirements[], error = `${PAYMENT_HEADER} header is required`): PaymentRequired => ({
+  x402Version: X402_VERSION,
+  error,
+  resource,
+  accepts,
+});
+
+/** The requirement a payload answers, matched on every field the client could have changed. */
+export function matchRequirement(accepts: PaymentRequirements[], p: PaymentPayload): PaymentRequirements | undefined {
+  const a = p.accepted;
+  if (!a) return undefined;
+  return accepts.find(
+    (r) =>
+      r.scheme === a.scheme &&
+      r.network === a.network &&
+      r.amount === a.amount &&
+      sameAsset(r.asset, a.asset) &&
+      r.payTo.toLowerCase() === String(a.payTo).toLowerCase() &&
+      (r.extra?.feePayer ?? null) === (a.extra?.feePayer ?? null),
+  );
+}
+
+/** A remote facilitator speaking the x402 HTTP API (POST /verify, POST /settle, GET /supported). */
+export class HttpFacilitator implements Facilitator {
+  constructor(
+    public url: string,
+    private timeoutMs = 60_000,
+  ) {
+    this.url = url.replace(/\/$/, '');
+  }
+
+  private async post<T>(path: string, paymentPayload: PaymentPayload, paymentRequirements: PaymentRequirements): Promise<T> {
+    const r = await fetch(`${this.url}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x402Version: X402_VERSION, paymentPayload, paymentRequirements }),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    const text = await r.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new Error(`facilitator ${path} ${r.status}: ${text.slice(0, 160)}`);
+    }
+  }
+
+  verify(p: PaymentPayload, r: PaymentRequirements) {
+    return this.post<VerifyResponse>('/verify', p, r);
+  }
+  settle(p: PaymentPayload, r: PaymentRequirements) {
+    return this.post<SettleResponse>('/settle', p, r);
+  }
+
+  /** The fee payer this facilitator signs as on `network`, from GET /supported. */
+  async feePayer(network: string): Promise<string | null> {
+    const r = await fetch(`${this.url}/supported`, { signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) return null;
+    const body = (await r.json()) as { kinds?: { x402Version: number; scheme: string; network: string; extra?: { feePayer?: string } }[] };
+    const kind = body.kinds?.find((k) => k.x402Version === X402_VERSION && k.scheme === 'exact' && k.network === network);
+    return kind ? (kind.extra?.feePayer ?? '') : null;
+  }
+}
+
+/** Sends each payment to the facilitator whose fee payer the requirement names. */
+export class FacilitatorRouter implements Facilitator {
+  constructor(private routes: { feePayer: string | null; facilitator: Facilitator }[]) {}
+  private pick(r: PaymentRequirements) {
+    const fp = (r.extra?.feePayer as string | undefined) ?? null;
+    const hit = this.routes.find((x) => x.feePayer === fp) ?? (fp === null ? this.routes[0] : undefined);
+    if (!hit) throw new Error(`no facilitator for fee payer ${fp}`);
+    return hit.facilitator;
+  }
+  verify(p: PaymentPayload, r: PaymentRequirements) {
+    return this.pick(r).verify(p, r);
+  }
+  settle(p: PaymentPayload, r: PaymentRequirements) {
+    return this.pick(r).settle(p, r);
+  }
+}
+
+/**
+ * Local development facilitator: the payload names an ERC-20 transfer the client already sent, and
+ * verification reads its receipt. Each transaction is accepted once.
+ */
+export class LocalEvmFacilitator implements Facilitator {
   private used = new Set<string>();
   constructor(private client: PublicClient) {}
 
-  async verify(header: string | null | undefined, req: PaymentRequirements): Promise<VerifyResult> {
-    if (!header) return { ok: false, error: 'X-PAYMENT header is required' };
-    let p: PaymentPayload;
-    try {
-      p = dec<PaymentPayload>(header);
-    } catch {
-      return { ok: false, error: 'malformed X-PAYMENT header' };
-    }
-    if (p.x402Version !== X402_VERSION || p.scheme !== 'exact' || p.network !== req.network) {
-      return { ok: false, error: 'unsupported payment scheme or network' };
-    }
-    const hash = p.payload?.txHash;
-    if (!hash || !isHex(hash) || hash.length !== 66) return { ok: false, error: 'bad transaction hash' };
-    const key = hash.toLowerCase();
-    if (this.used.has(key)) return { ok: false, error: 'payment already used' };
-
+  async verify(p: PaymentPayload, req: PaymentRequirements): Promise<VerifyResponse> {
+    const hash = p.payload?.transaction as Hex;
+    if (!hash || !isHex(hash) || hash.length !== 66) return { isValid: false, invalidReason: 'invalid_payload' };
+    if (this.used.has(hash.toLowerCase())) return { isValid: false, invalidReason: 'payment_already_used' };
     let receipt;
     try {
       receipt = await this.client.getTransactionReceipt({ hash });
     } catch {
-      return { ok: false, error: 'payment transaction not found' };
+      return { isValid: false, invalidReason: 'transaction_not_found' };
     }
-    if (receipt.status !== 'success') return { ok: false, error: 'payment transaction failed' };
-
-    const from = getAddress(p.payload.from);
+    if (receipt.status !== 'success') return { isValid: false, invalidReason: 'transaction_failed' };
     const transfers = parseEventLogs({ abi: erc20Abi, eventName: 'Transfer', logs: receipt.logs });
-    const paid = transfers.some(
-      (l) =>
-        getAddress(l.address) === getAddress(req.asset) &&
-        getAddress(l.args.to) === getAddress(req.payTo) &&
-        getAddress(l.args.from) === from &&
-        l.args.value >= BigInt(req.maxAmountRequired),
+    const hit = transfers.find(
+      (l) => getAddress(l.address) === getAddress(req.asset) && getAddress(l.args.to) === getAddress(req.payTo) && l.args.value === BigInt(req.amount),
     );
-    if (!paid) return { ok: false, error: 'no matching USDC transfer in transaction' };
-
-    const [block, latest] = await Promise.all([
-      this.client.getBlock({ blockNumber: receipt.blockNumber }),
-      this.client.getBlock(),
-    ]);
-    if (Number(latest.timestamp - block.timestamp) > req.maxTimeoutSeconds) {
-      return { ok: false, error: 'payment expired' };
-    }
-    this.used.add(key);
-    return { ok: true, settle: { success: true, transaction: hash, network: req.network, payer: from } };
-  }
-}
-
-
-interface MirrorTransfer {
-  account: string;
-  amount: number;
-  token_id?: string;
-}
-
-/**
- * Verifies HTS payments on Hedera through the public mirror node: the transaction must have
- * succeeded, moved at least the price in the requested token from the payer to payTo, and be
- * recent. Mirror nodes lag consensus by a few seconds, so lookups retry briefly.
- */
-export class MirrorPaymentVerifier implements Verifier {
-  private used = new Set<string>();
-  private ids = new Map<string, string>();
-  constructor(
-    private mirror: string,
-    private opts: { waitMs?: number } = {},
-  ) {}
-
-  private async accountId(address: string): Promise<string | null> {
-    const key = address.toLowerCase();
-    const hit = this.ids.get(key);
-    if (hit) return hit;
-    const r = await fetch(`${this.mirror}/api/v1/accounts/${key}`);
-    if (!r.ok) return null;
-    const id = ((await r.json()) as { account?: string }).account ?? null;
-    if (id) this.ids.set(key, id);
-    return id;
+    if (!hit) return { isValid: false, invalidReason: 'invalid_exact_evm_payload_recipient_mismatch' };
+    const [block, latest] = await Promise.all([this.client.getBlock({ blockNumber: receipt.blockNumber }), this.client.getBlock()]);
+    if (Number(latest.timestamp - block.timestamp) > req.maxTimeoutSeconds) return { isValid: false, invalidReason: 'payment_expired' };
+    return { isValid: true, payer: getAddress(hit.args.from) };
   }
 
-  private async transaction(id: string) {
-    const deadline = Date.now() + (this.opts.waitMs ?? 20_000);
-    for (;;) {
-      const r = await fetch(`${this.mirror}/api/v1/transactions/${mirrorTxId(id)}`);
-      if (r.ok) {
-        const list = ((await r.json()) as { transactions?: { result: string; consensus_timestamp: string; token_transfers?: MirrorTransfer[] }[] }).transactions ?? [];
-        if (list.length) return list;
-      }
-      if (Date.now() > deadline) return null;
-      await new Promise((res) => setTimeout(res, 1500));
-    }
-  }
-
-  async verify(header: string | null | undefined, req: PaymentRequirements): Promise<VerifyResult> {
-    if (!header) return { ok: false, error: 'X-PAYMENT header is required' };
-    let p: PaymentPayload;
-    try {
-      p = dec<PaymentPayload>(header);
-    } catch {
-      return { ok: false, error: 'malformed X-PAYMENT header' };
-    }
-    if (p.x402Version !== X402_VERSION || p.scheme !== 'exact' || p.network !== req.network) {
-      return { ok: false, error: 'unsupported payment scheme or network' };
-    }
-    const id = p.payload?.transactionId;
-    if (!id || !/^0\.0\.\d+@\d+\.\d+$/.test(id)) return { ok: false, error: 'transactionId required (0.0.n@seconds.nanos)' };
-    if (this.used.has(id)) return { ok: false, error: 'payment already used' };
-    const token = hederaTokenId(req.asset);
-    if (!token) return { ok: false, error: 'asset is not an HTS token' };
-
-    const [payTo, payer, txs] = await Promise.all([this.accountId(req.payTo), this.accountId(p.payload.from), this.transaction(id)]);
-    if (!txs) return { ok: false, error: 'payment transaction not found on the mirror node' };
-    if (!payTo || !payer) return { ok: false, error: 'unknown payer or payee account' };
-    const tx = txs.find((t) => t.result === 'SUCCESS');
-    if (!tx) return { ok: false, error: 'payment transaction failed' };
-    const moves = (tx.token_transfers ?? []).filter((t) => t.token_id === token);
-    const credited = moves.filter((t) => t.account === payTo && t.amount > 0).reduce((s, t) => s + BigInt(t.amount), 0n);
-    const debited = moves.some((t) => t.account === payer && t.amount < 0);
-    if (!debited || credited < BigInt(req.maxAmountRequired)) return { ok: false, error: 'no matching token transfer in transaction' };
-    if (Date.now() / 1000 - Number(tx.consensus_timestamp) > req.maxTimeoutSeconds) return { ok: false, error: 'payment expired' };
-
-    this.used.add(id);
-    return { ok: true, settle: { success: true, transaction: id, network: req.network, payer: getAddress(p.payload.from) } };
+  async settle(p: PaymentPayload, req: PaymentRequirements): Promise<SettleResponse> {
+    const v = await this.verify(p, req);
+    const hash = p.payload.transaction;
+    if (!v.isValid) return { success: false, errorReason: v.invalidReason, transaction: '', network: req.network };
+    this.used.add(hash.toLowerCase());
+    return { success: true, transaction: hash, network: req.network, payer: v.payer, amount: req.amount };
   }
 }
 
 /** Something that can pay x402 requirements. */
 export interface Payer {
   address: Address;
-  /** returns an EVM transaction hash (0x…) or a Hedera transaction id (0.0.n@s.ns) */
-  pay(to: Address, asset: Address, amount: bigint): Promise<string>;
+  /** CAIP-2 networks this payer can pay on */
+  networks: string[];
+  /** The scheme payload for `req`: a signed, unsent transfer on Hedera. */
+  sign(req: PaymentRequirements): Promise<PaymentPayload['payload']>;
 }
 
-export function evmPayer(
-  wallet: WalletClient<Transport, Chain, Account>,
-  publicClient: PublicClient,
-): Payer {
+/** Local development payer: sends the ERC-20 transfer and names its hash. */
+export function evmPayer(wallet: WalletClient<Transport, Chain, Account>, publicClient: PublicClient): Payer {
   let queue: Promise<unknown> = Promise.resolve();
   return {
     address: wallet.account.address,
+    networks: [`eip155:${wallet.chain.id}`],
     // payments from one wallet go out one at a time so nonces never collide
-    pay(to, asset, amount) {
+    sign(req) {
       const run = async () => {
-        const hash = await wallet.writeContract({ address: asset, abi: erc20Abi, functionName: 'transfer', args: [to, amount] });
+        const hash = await wallet.writeContract({ address: getAddress(req.asset), abi: erc20Abi, functionName: 'transfer', args: [getAddress(req.payTo), BigInt(req.amount)] });
         await publicClient.waitForTransactionReceipt({ hash });
-        return hash;
+        return { transaction: hash, from: wallet.account.address };
       };
       const next = queue.then(run, run);
       queue = next.catch(() => undefined);
@@ -280,36 +300,74 @@ export function evmPayer(
 
 export interface Paid {
   amount: bigint;
-  /** EVM transaction hash or Hedera transaction id */
-  txHash: string;
-  payTo: Address;
+  asset: string;
+  payTo: string;
+  /** settled transaction (Hedera transaction id or EVM hash), from PAYMENT-RESPONSE */
+  transaction?: string;
 }
 
-/** fetch() that settles an x402 402 response and retries, up to `maxAmount`. */
+/** Reads the PaymentRequired a 402 response carries (header first, then the JSON body). */
+export async function readPaymentRequired(r: Response): Promise<PaymentRequired | null> {
+  const h = r.headers.get(PAYMENT_REQUIRED_HEADER);
+  if (h) {
+    try {
+      return dec<PaymentRequired>(h);
+    } catch {
+      /* fall through to the body */
+    }
+  }
+  try {
+    const body = (await r.json()) as PaymentRequired;
+    return body?.accepts ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The first acceptable requirement: a network the payer can use, an allowed asset, within budget. */
+export function chooseRequirement(accepts: PaymentRequirements[], payer: Payer, opts: { maxAmount: bigint; assets?: string[] }) {
+  const usable = accepts.filter((a) => a.scheme === 'exact' && payer.networks.includes(a.network) && BigInt(a.amount) >= 0n && BigInt(a.amount) <= opts.maxAmount);
+  if (!opts.assets?.length) return usable[0];
+  for (const want of opts.assets) {
+    const hit = usable.find((a) => sameAsset(a.asset, want));
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+/** Builds the PAYMENT-SIGNATURE value answering `req`. */
+export async function signPayment(payer: Payer, req: PaymentRequirements, resource?: ResourceInfo): Promise<PaymentPayload> {
+  return { x402Version: X402_VERSION, ...(resource ? { resource } : {}), accepted: req, payload: await payer.sign(req) };
+}
+
+/** fetch() that answers an x402 402 response with a signed payment and retries, up to `maxAmount`. */
 export async function fetchWithPayment(
   url: string,
   init: RequestInit,
   payer: Payer,
-  opts: { maxAmount: bigint; asset?: Address },
+  opts: { maxAmount: bigint; assets?: string[] },
 ): Promise<{ response: Response; paid?: Paid }> {
   const first = await fetch(url, init);
   if (first.status !== 402) return { response: first };
-  const body = (await first.json()) as PaymentRequired;
-  const req = body.accepts?.find((a) => a.scheme === 'exact' && (!opts.asset || getAddress(a.asset) === getAddress(opts.asset)));
-  if (!req) throw new Error(`x402: no supported payment option at ${url}`);
-  const amount = BigInt(req.maxAmountRequired);
-  if (amount < 0n || amount > opts.maxAmount) throw new Error(`x402: ${url} asks ${amount}, above limit ${opts.maxAmount}`);
-
-  const txHash = await payer.pay(req.payTo, req.asset, amount);
-  const ref = txHash.startsWith('0x') ? { txHash: txHash as Hex } : { transactionId: txHash };
-  const header = enc({
-    x402Version: X402_VERSION,
-    scheme: 'exact',
-    network: req.network,
-    payload: { ...ref, from: payer.address },
-  } satisfies PaymentPayload);
+  const required = await readPaymentRequired(first);
+  if (!required) throw new Error(`x402: ${url} answered 402 without payment requirements`);
+  const req = chooseRequirement(required.accepts ?? [], payer, opts);
+  if (!req) {
+    const asks = (required.accepts ?? []).map((a) => `${a.amount} of ${a.asset} on ${a.network}`).join(', ');
+    throw new Error(`x402: no payment option at ${url} within ${opts.maxAmount} (asks ${asks || 'nothing'})`);
+  }
+  const payment = await signPayment(payer, req, required.resource);
   const headers = new Headers(init.headers);
-  headers.set(PAYMENT_HEADER, header);
+  headers.set(PAYMENT_HEADER, enc(payment));
   const response = await fetch(url, { ...init, headers });
-  return { response, paid: { amount, txHash, payTo: req.payTo } };
+  const settled = response.headers.get(PAYMENT_RESPONSE_HEADER);
+  let transaction: string | undefined;
+  if (settled) {
+    try {
+      transaction = dec<SettleResponse>(settled).transaction;
+    } catch {
+      /* ignore a malformed receipt */
+    }
+  }
+  return { response, paid: response.ok || transaction ? { amount: BigInt(req.amount), asset: req.asset, payTo: req.payTo, transaction } : undefined };
 }

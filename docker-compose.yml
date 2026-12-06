@@ -26,6 +26,8 @@ services:
     env_file: .env
     restart: unless-stopped
     ports: ["127.0.0.1:${WEB_PORT:-3000}:3000"]
+    # the demo agents' own ledgers, shown as earnings against AI costs
+    environment: { AGENT_STATS_BASE: "http://x402:4100", PERP2AI_RELAYER: "${PERP2AI_RELAYER:-}" }
     volumes:
       - ./deployments:/app/deployments:ro
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
@@ -34,7 +36,7 @@ services:
   x402:
     <<: *agent
     command: ["src/underlying.ts"]
-    environment: { SERVE: "research,codereview,summarizer,translator", AGENT_PORT: "4100", PUBLIC_URL: "${PUBLIC_URL}/x402" }
+    environment: { SERVE: "research,codereview,summarizer,translator", AGENT_PORT: "4100", RESEARCH_PAY_KEY: "${OWNER_KEY_0}", PUBLIC_URL: "${PUBLIC_URL}/x402" }
     ports: ["127.0.0.1:${X402_PORT:-4100}:4100"]
 
   # their customers, and the summarizer owner's sybils
@@ -77,11 +79,11 @@ services:
     <<: *agent
     command: ["src/liquidator.ts"]
 
-  # traders with opposite views, once markets are listed
+  # an AI trader with limits enforced in code, and a rule-based one with the opposite view
   trader-0:
     <<: *agent
     command: ["src/trader.ts"]
-    environment: { TRADER: "0", TRADER_KEY: "${TRADER_KEY_0}" }
+    environment: { TRADER: "0", TRADER_KEY: "${TRADER_KEY_0}", STRATEGY: "ai", TRADER_APPROVALS_URL: "http://web:3000/api/v1/approvals" }
   trader-1:
     <<: *agent
     command: ["src/trader.ts"]

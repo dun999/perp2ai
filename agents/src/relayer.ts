@@ -166,8 +166,8 @@ async function writeSponsoredRecords(market: Hex, name: string) {
   const m = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarket', args: [market] });
   if (!m.sponsored) return;
   try {
-    await c.pub.waitForTransactionReceipt({ hash: await c.nameWriter.setText(name, RECORDS.index, m.index.toString()) });
-    await c.pub.waitForTransactionReceipt({ hash: await c.nameWriter.setText(name, RECORDS.mark, m.mark.toString()) });
+    await c.namesPub.waitForTransactionReceipt({ hash: await c.nameWriter.setText(name, RECORDS.index, m.index.toString()) });
+    await c.namesPub.waitForTransactionReceipt({ hash: await c.nameWriter.setText(name, RECORDS.mark, m.mark.toString()) });
   } catch (e) {
     c.log(`${name}: could not write ENS records (${(e as Error).message.split('\n')[0]})`);
   }

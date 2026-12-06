@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { errText, useWallet } from './Wallet';
-import { usd } from '@/lib/fmt';
+import { short, usd } from '@/lib/fmt';
 import type { MarketDTO } from '@/lib/types';
 import { fromBase, post, toBase, type Account, type QuoteResult, type Tx } from './terminal/trading';
 import s from './terminal/term.module.css';
@@ -73,7 +73,6 @@ export function WalletBox({ acct, reload }: { acct: Account | null; reload: () =
 }
 
 const amt = (n: number) => `${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`;
-const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 /** Deposit or withdraw account margin in a floating card. One balance backs every market. */
 function TransferCard({ acct, onClose, reload }: {

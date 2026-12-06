@@ -13,5 +13,3 @@ export const RECORDS = {
   /** the agent's disclosed hedge on its own revenue */
   hedge: 'perp2ai.hedge',
 } as const;
-
-export type RecordKey = (typeof RECORDS)[keyof typeof RECORDS];

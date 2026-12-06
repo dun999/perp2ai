@@ -21,6 +21,8 @@ export interface EnsDeployment {
   /** also the parent name's resolver, which is how ENS clients find agent names */
   registrar: Address;
   agentParent: string;
+  /** ENSv2: the parent's own subname registry and the permissionless registrar that issues into it */
+  userRegistry?: Address;
+  subnames?: Address;
+  subnamesStartBlock?: number;
 }
-
-export const ZERO: Address = '0x0000000000000000000000000000000000000000';

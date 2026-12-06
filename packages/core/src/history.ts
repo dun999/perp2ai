@@ -1,4 +1,4 @@
-import { parseAbiItem, type Address, type Hex, type PublicClient } from 'viem';
+import { getAddress, namehash, parseAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from 'viem';
 import { HOUR } from './units';
 
 const indexUpdated = parseAbiItem(
@@ -105,12 +105,45 @@ export interface RegisteredAgent {
   submitter: Address;
   block: bigint;
   tx: Hex;
+  /** ENSv2 names: the name's own PermissionedResolver */
+  resolver?: Address;
+  v2?: boolean;
 }
 
-/** Every name the permissionless registrar has issued. */
-export async function registeredAgents(pub: PublicClient, registrar: Address, fromBlock: bigint): Promise<RegisteredAgent[]> {
+const subnameRegistered = parseAbiItem(
+  'event AgentRegistered(string label, address indexed owner, address resolver, address indexed delegate, address indexed submitter)',
+);
+const resolverAddr = parseAbiItem('function addr(bytes32 node, uint256 coinType) view returns (bytes)');
+
+/** The ENSv2 registrar (AgentSubnames) and the block it was deployed at. */
+export interface SubnamesSource {
+  subnames: Address;
+  startBlock: bigint;
+  parent: string;
+}
+
+/** A name issued by the ENSv2 registrar; its payment address is read from the name's own resolver. */
+async function subnameRow(
+  pub: PublicClient,
+  parent: string,
+  l: { args: { label?: string; owner?: Address; resolver?: Address; submitter?: Address }; blockNumber: bigint; transactionHash: Hex },
+): Promise<RegisteredAgent> {
+  const node = namehash(`${l.args.label!}.${parent}`);
+  const raw = await pub.readContract({ address: l.args.resolver!, abi: [resolverAddr], functionName: 'addr', args: [node, 60n] }).catch(() => '0x' as Hex);
+  const addr = raw.length === 42 && raw !== zeroAddress ? getAddress(raw) : l.args.owner!;
+  return { node, label: l.args.label!, owner: l.args.owner!, addr, submitter: l.args.submitter!, block: l.blockNumber, tx: l.transactionHash, resolver: l.args.resolver!, v2: true };
+}
+
+/** One row per label: a name moved to ENSv2 replaces its earlier registration. */
+function merge(legacy: RegisteredAgent[], v2: RegisteredAgent[]): RegisteredAgent[] {
+  const moved = new Set(v2.map((r) => r.label));
+  return [...legacy.filter((r) => !moved.has(r.label)), ...v2].sort((a, b) => (a.block < b.block ? -1 : a.block > b.block ? 1 : 0));
+}
+
+/** Every name the permissionless registrars have issued (the earlier wildcard one and the ENSv2 one), oldest first. */
+export async function registeredAgents(pub: PublicClient, registrar: Address, fromBlock: bigint, v2?: SubnamesSource | null): Promise<RegisteredAgent[]> {
   const logs = await pub.getLogs({ address: registrar, event: agentRegistered, fromBlock, toBlock: 'latest' });
-  return logs.map((l) => ({
+  const legacy = logs.map((l) => ({
     node: l.args.node!,
     label: l.args.label!,
     owner: l.args.owner!,
@@ -119,6 +152,9 @@ export async function registeredAgents(pub: PublicClient, registrar: Address, fr
     block: l.blockNumber,
     tx: l.transactionHash,
   }));
+  if (!v2) return legacy;
+  const v2logs = await pub.getLogs({ address: v2.subnames, event: subnameRegistered, fromBlock: v2.startBlock, toBlock: 'latest' });
+  return merge(legacy, await Promise.all(v2logs.map((l) => subnameRow(pub, v2.parent, l))));
 }
 
 /**
@@ -127,7 +163,9 @@ export async function registeredAgents(pub: PublicClient, registrar: Address, fr
  */
 export class RegistrarIndex {
   private next: bigint;
+  private nextV2: bigint;
   private rows: RegisteredAgent[] = [];
+  private v2rows: RegisteredAgent[] = [];
   private pending: Promise<RegisteredAgent[]> | null = null;
 
   constructor(
@@ -135,8 +173,10 @@ export class RegistrarIndex {
     private registrar: Address,
     startBlock: bigint,
     private chunk = 9_000n,
+    private v2: SubnamesSource | null = null,
   ) {
     this.next = startBlock;
+    this.nextV2 = v2?.startBlock ?? 0n;
   }
 
   /** All names so far, oldest first. Concurrent callers share one refresh. */
@@ -155,6 +195,12 @@ export class RegistrarIndex {
       }
       this.next = to + 1n;
     }
-    return this.rows;
+    while (this.v2 && this.nextV2 <= head) {
+      const to = this.nextV2 + this.chunk - 1n < head ? this.nextV2 + this.chunk - 1n : head;
+      const logs = await this.pub.getLogs({ address: this.v2.subnames, event: subnameRegistered, fromBlock: this.nextV2, toBlock: to });
+      for (const l of logs) this.v2rows.push(await subnameRow(this.pub, this.v2.parent, l));
+      this.nextV2 = to + 1n;
+    }
+    return this.v2 ? merge(this.rows, this.v2rows) : this.rows;
   }
 }

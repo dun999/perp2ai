@@ -116,9 +116,3 @@ export interface PaymentsDTO {
   count: number;
   payments: { t: number; from: string; amount: string; id: string }[];
 }
-
-/** /api/v1/markets/{name}/history */
-export interface HistoryDTO {
-  index: { t: number; revenue: string; payers: number }[];
-  funding: { t: number; premium: string }[];
-}

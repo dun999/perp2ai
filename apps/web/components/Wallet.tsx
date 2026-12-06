@@ -16,6 +16,7 @@ import {
   type TypedDataDefinition,
   type WalletClient,
 } from 'viem';
+import { sepolia } from 'viem/chains';
 import { privateKeyToAccount } from 'viem/accounts';
 import { ROLES, chainFor, localKey } from '@perp2ai/core';
 import type { PublicConfig } from '@/lib/types';
@@ -42,7 +43,7 @@ interface WalletState {
   disconnect(): void;
   write(args: { address: Address; abi: Abi; functionName: string; args: readonly unknown[] }): Promise<Hash>;
   /** Sends a transaction the API built ({ to, data }) and waits for it. */
-  send(tx: { to: Address; data: Hex }): Promise<Hash>;
+  send(tx: { to: Address; data: Hex; chainId?: number }): Promise<Hash>;
   /** EIP-712 signature. A browser wallet is switched to the domain's chain first, then back. */
   signTypedData(td: TypedDataDefinition & { domain: { chainId: number } }): Promise<Hex>;
 }
@@ -167,6 +168,20 @@ export function WalletProvider({ cfg, children }: { cfg: PublicConfig; children:
   const send = useCallback<WalletState['send']>(
     async (tx) => {
       if (!wallet || !wallet.account) throw new Error('Connect a wallet first');
+      if (tx.chainId !== undefined && tx.chainId !== chain.id) {
+        if (tx.chainId !== sepolia.id || kind !== 'browser' || !window.ethereum) throw new Error('Unsupported transaction network');
+        const transport = custom(window.ethereum);
+        await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: numberToHex(sepolia.id) }] });
+        try {
+          const client = createWalletClient({ account: wallet.account, chain: sepolia, transport });
+          const hash = await client.sendTransaction({ to: tx.to, data: tx.data });
+          const receipt = await createPublicClient({ chain: sepolia, transport }).waitForTransactionReceipt({ hash });
+          if (receipt.status !== 'success') throw new Error('ENS record update reverted');
+          return hash;
+        } finally {
+          await ensureChain().catch(() => undefined);
+        }
+      }
       if (kind === 'browser') await ensureChain();
       const hash = await wallet.sendTransaction({ account: wallet.account, chain, to: tx.to, data: tx.data } as Parameters<WalletClient['sendTransaction']>[0]);
       const r = await pub.waitForTransactionReceipt({ hash });

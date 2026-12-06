@@ -1,7 +1,7 @@
 /** Register or repair the eight demo identities. The live entry point targets Hedera testnet and Sepolia. */
 import { getAddress, pad, parseEther, parseEventLogs, stringToHex, toEventSelector, zeroAddress, type Address, type Hex } from 'viem';
 import {
-  DEMO_AGENTS, DEMO_MAKERS, ROLES, RECORDS, RegistrarNames, agentRegistrarAbi, identityAbi, reputationAbi,
+  DEMO_AGENTS, DEMO_MAKERS, ROLES, RECORDS, AgentNamesV2, AgentNameWriterV2, RegistrarNames, agentRegistrarAbi, identityAbi, reputationAbi,
   identityHint, ensIdentityKey, labelOf, localKey, nodeOf, publicClientFor, registrationUrl, resolveIdentity,
   signRegistration, submitRegistration, updateTextsTypedData,
 } from '@perp2ai/core';
@@ -21,14 +21,15 @@ const ensRpc = local ? rpc : env('ENS_RPC_URL');
 const base = (local ? `http://127.0.0.1:${process.env.WEB_PORT ?? 3000}` : env('PUBLIC_URL')).replace(/\/$/, '');
 const d = loadDeployment(chainId);
 const registry = d?.identityRegistry;
-const registrar = local ? d?.registrar : loadEnsDeployment(ensChainId)?.registrar;
+const ensDeployment = local ? null : loadEnsDeployment(ensChainId);
+const registrar = local ? d?.registrar : ensDeployment?.registrar;
 if (!registry || !registrar || !d?.reputationRegistry) throw new Error('missing registry addresses in the deployment manifests');
 const pub = publicClientFor(chainId, rpc);
 const ens = publicClientFor(ensChainId, ensRpc);
 if (await pub.getChainId() !== chainId || await ens.getChainId() !== ensChainId) throw new Error('RPC chain ID mismatch');
 const repIdentity = await pub.readContract({ address: d.reputationRegistry, abi: reputationAbi, functionName: 'getIdentityRegistry' });
 if (getAddress(repIdentity) !== getAddress(registry)) throw new Error('reputation registry uses a different identity registry');
-const names = new RegistrarNames(ens, registrar, local ? 'local' : 'ens');
+const names = ensDeployment?.subnames ? new AgentNamesV2(ens, registrar) : new RegistrarNames(ens, registrar, local ? 'local' : 'ens');
 // names and records are signed by each owner and submitted by the relayer, the same gasless path agents use
 const relayer = walletFor(local ? localKey(ROLES.ensRelayer) : (env('ENS_RELAYER_KEY') as Hex), ensChainId, ensRpc);
 // on Hedera each owner sends its own identity transaction; thin accounts get a small top-up first
@@ -80,6 +81,7 @@ for (const participant of participants) {
   const node = nodeOf(name);
   const nameOwner = await names.owner(name);
   if (!nameOwner || nameOwner === zeroAddress) {
+    if (ensDeployment?.subnames) throw new Error(`Register ${name} with hedera-names.ts before linking its identity`);
     const { request, signature } = await signRegistration(ensWallet, ens, registrar, { label, addr: participant.payment ?? owner, texts });
     await submitRegistration(relayer, ens, registrar, request, signature);
   } else if (getAddress(nameOwner) !== owner) throw new Error(`${name} belongs to a different ENS owner`);
@@ -109,6 +111,15 @@ for (const participant of participants) {
   const wanted = [{ key: ensIdentityKey(chainId, registry, id), value: '1' }, { key: identityHint, value: id.toString() }];
   const missing = [];
   for (const t of wanted) if ((await names.text(name, t.key)) !== t.value) missing.push(t);
+  if (ensDeployment?.subnames) {
+    const writer = new AgentNameWriterV2(ensWallet, ens, registrar);
+    for (const t of missing) {
+      const tx = await writer.setText(name, t.key, t.value);
+      if ((await ens.waitForTransactionReceipt({ hash: tx })).status !== 'success') throw new Error(`ENS update failed for ${name}`);
+    }
+    console.log(`${name} linked to ERC-8004 agent ${id}`);
+    continue;
+  }
   // public RPCs are load-balanced: a node a block behind returns the nonce from before this run's name
   // registration and the signature no longer matches, so sign again with a fresh read
   for (let attempt = 1; missing.length; attempt++) {

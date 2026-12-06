@@ -3,6 +3,7 @@ import {
   DEFAULT_AGENT_PARENT,
   EnsNames,
   LocalNames,
+  AgentNamesV2,
   RegistrarNames,
   RECORDS,
   WAD,
@@ -58,7 +59,8 @@ export function names(): NameService | null {
   ensPub ??= createPublicClient({ chain: chainFor(ensChain, ensRpc), transport: http(ensRpc) }) as PublicClient;
   const base = new EnsNames(ensPub);
   const e = loadEnsDeployment(ensChain);
-  return e ? withAgentNames(base, new RegistrarNames(ensPub, e.registrar, 'ens'), e.agentParent) : base;
+  if (!e) return base;
+  return withAgentNames(base, e.subnames ? new AgentNamesV2(ensPub, e.registrar) : new RegistrarNames(ensPub, e.registrar, 'ens'), e.agentParent);
 }
 
 type RawMarket = Awaited<ReturnType<typeof readMarkets>>[number];

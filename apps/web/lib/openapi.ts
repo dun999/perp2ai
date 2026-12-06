@@ -64,6 +64,16 @@ export const openapi = {
         200: ok('Hourly rates in WAD, next funding in Unix seconds', object({ market, rateWad: integer, whoPays: { enum: ['longs pay shorts', 'shorts pay longs', 'none'] },
           nextFundingTime: integer, history: array(object({ hour: integer, premium: usdc, rateWad: integer })) })), 404: err } },
     },
+    '/api/v1/markets/{name}/decisions': {
+      get: { summary: "The AI trader's decision rounds for this market from its HCS topic: view, limits applied, fills, and trades waiting for approval", operationId: 'decisions',
+        parameters: [name, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } }], responses: { 200: ok('Decision rounds, newest first') } },
+    },
+    '/api/v1/approvals': {
+      get: { summary: 'Signed approvals waiting for a trader to pick up', operationId: 'listApprovals',
+        parameters: [{ name: 'trader', in: 'query', schema: { type: 'string' } }], responses: { 200: ok('Approvals') } },
+      ...post('approveTrade', "Hand in the approver's EIP-712 ApproveTrade signature for a trade the AI trader is holding",
+        object({ trader: addr, id: { type: 'string' }, signature: { type: 'string' } }), object({ accepted: { type: 'boolean' }, id: { type: 'string' }, market, deltaUsd: { type: 'number' } })),
+    },
     '/api/v1/markets/{name}/positions': {
       get: { summary: 'Open interest split into longs and shorts, and every open position', operationId: 'positions', parameters: [name], responses: {
         200: ok('USDC amounts in 6 decimals at the current mark; sizes in WAD units of the index', object({ market, mark: usdc, index: usdc,
@@ -87,7 +97,7 @@ export const openapi = {
       get: { summary: 'Every agent name issued by the registrar, newest first', operationId: 'listAgents', responses: { 200: ok('Agents') } },
     },
     '/api/v1/agents/{name}': {
-      get: { summary: 'ENS records, market and listing eligibility for one agent', operationId: 'getAgent', parameters: [name], responses: { 200: ok('Agent profile'), 404: err } },
+      get: { summary: 'ENS records (ENSIP-26 agent-context and endpoints), ENSv2 details (own resolver, ENSIP-31 payment preference, ENSIP-28 accounts), earnings against AI costs, ERC-8004 identity, market and listing eligibility', operationId: 'getAgent', parameters: [name], responses: { 200: ok('Agent profile'), 404: err } },
     },
     '/api/v1/agents/{name}/registration.json': {
       get: { summary: 'ERC-8004 registration file (the agentURI): name, description, services and on-chain registrations', operationId: 'getRegistration', parameters: [name],

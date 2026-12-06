@@ -141,10 +141,6 @@ export function bucketSeries(payments: Payment[], now: number, bucketSec: number
   return out;
 }
 
-/** Daily revenue totals for the last `days` days, oldest first. */
-export const dailySeries = (payments: Payment[], now: number, days: number, include?: (p: Payment) => boolean) =>
-  bucketSeries(payments, now, DAY, days, include);
-
 /**
  * Volatility of the index, in basis points, from revenue buckets (oldest first) that each cover
  * 1/`perWindow` of the window: their coefficient of variation / sqrt(perWindow). Buckets before the

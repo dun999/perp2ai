@@ -35,7 +35,6 @@ const KNOWN = {
   // ENS v2 on Sepolia: .eth names live in the ETH registry under the v2 root
   11155111: { wrapper: '0x0635513f179D50A207757E05759CbD106d7dFcE8', v2EthRegistry: '0xD4eBcbBdF463C9c45784603Db0dDD499BC44A8B4' },
 };
-const ZERO = '0x0000000000000000000000000000000000000000';
 
 function cast(args) {
   const r = spawnSync('cast', args, { env, encoding: 'utf8' });

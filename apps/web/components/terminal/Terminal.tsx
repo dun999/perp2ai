@@ -8,7 +8,7 @@ import { useWallet } from '../Wallet';
 import { pct, usd, usdCompact } from '@/lib/fmt';
 import type { DetailPayload, MakerDTO, MarketDTO, MarketsPayload, PaymentsDTO, RevenueDTO } from '@/lib/types';
 import { AgentPicker, type PickerRow } from './AgentPicker';
-import { AgentPanel, FundingPanel, PaymentsPanel, PositionsPanel, TradesPanel, type AgentProfile } from './Panels';
+import { AgentPanel, FundingPanel, PaymentsPanel, PositionsPanel, TradesPanel, TraderPanel, type AgentProfile, type DecisionRow } from './Panels';
 import { RevenueBars } from './RevenueBars';
 import { useAccount, type Funding } from './trading';
 import s from './term.module.css';
@@ -89,7 +89,7 @@ function Countdown() {
   return <>{`${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`}</>;
 }
 
-type Tab = 'positions' | 'trades' | 'funding' | 'payments' | 'agent';
+type Tab = 'positions' | 'trades' | 'funding' | 'payments' | 'trader' | 'agent';
 
 export function Terminal({ initial, initialDetail, initialName }: { initial: MarketsPayload; initialDetail: DetailPayload | null; initialName?: string }) {
   const list = usePoll<MarketsPayload>('/api/markets', 5000, { url: '/api/markets', data: initial });
@@ -117,10 +117,11 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   const week = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=hour&days=1` : null, 5000);
   const chartRev = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=${interval}&days=${interval === 'hour' ? 2 : 14}` : null, 5000);
   const profile = usePoll<AgentProfile>(!demo && selected ? `/api/v1/agents/${selected}` : null, 5000);
-  const shownTab: Tab = !isMarket && (tab === 'trades' || tab === 'funding') ? 'positions' : tab;
+  const shownTab: Tab = !isMarket && (tab === 'trades' || tab === 'funding' || tab === 'trader') ? 'positions' : tab;
   const w = useWallet();
   const { acct, reload } = useAccount(demo ? null : w.address);
   const openCount = acct?.markets.filter((p) => p.side !== 'flat').length ?? 0;
+  const decisions = usePoll<{ rounds: DecisionRow[] }>(isMarket && !demo && shownTab === 'trader' ? `/api/v1/markets/${selected}/decisions` : null, 15_000);
   const funding = usePoll<Funding>(isMarket && !demo && shownTab === 'funding' ? `/api/v1/markets/${selected}/funding` : null, 30_000);
   const pay = usePoll<PaymentsDTO>(!demo && selected && shownTab === 'payments' ? `/api/v1/agents/${selected}/payments?days=7&limit=80` : null, 5000);
 
@@ -179,7 +180,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
     : '';
   const positionsTab: [Tab, string] = ['positions', openCount ? `Positions (${openCount})` : 'Positions'];
   const tabs: [Tab, string][] = isMarket
-    ? [positionsTab, ['trades', 'Trades'], ['funding', 'Funding'], ['payments', 'Payments'], ['agent', 'Agent']]
+    ? [positionsTab, ['trades', 'Trades'], ['funding', 'Funding'], ['payments', 'Payments'], ['trader', 'AI trader'], ['agent', 'Agent']]
     : [positionsTab, ['payments', 'Payments'], ['agent', 'Agent']];
 
   return (
@@ -293,6 +294,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
             {shownTab === 'funding' && <FundingPanel f={funding.data} error={funding.error} />}
             {shownTab === 'trades' && (d ? <TradesPanel trades={d.trades} now={d.now} makers={d.makers} chainId={data.chainId} /> : <p className={s.note}>Loading…</p>)}
             {shownTab === 'payments' && <PaymentsPanel p={pay.data} error={pay.error} demo={demo} now={data.now} chainId={data.chainId} />}
+            {shownTab === 'trader' && <TraderPanel rows={decisions.data?.rounds ?? null} error={decisions.error} now={data.now} chainId={data.chainId} reload={reload} />}
             {shownTab === 'agent' && <AgentPanel d={d} p={profile.data} />}
           </div>
         </section>

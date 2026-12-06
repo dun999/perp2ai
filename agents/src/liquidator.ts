@@ -48,7 +48,7 @@ await every(pace(2000, 60_000), async () => {
         const { quotes } = await buyQuotes({
           makers: makers.filter(maker => maker.address.toLowerCase() !== who.toLowerCase()),
           market: m.name, size: -a.size, taker: who, payer, maxFee: usdc(0.1),
-          domain: perpDomain(c.chainId, c.dep.perp), asset: c.dep.usdc,
+          domain: perpDomain(c.chainId, c.dep.perp), assets: [c.dep.usdc],
         });
         const best = bestQuote(quotes);
         if (!best) continue;
