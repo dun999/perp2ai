@@ -1,5 +1,5 @@
 /**
- * Indexer agent. Every hour (epoch) it computes each agent's trailing 7-day revenue from outside
+ * Indexer agent. Every hour (epoch) it computes each agent's trailing revenue (INDEX_WINDOW: 24 hours on testnet) from outside
  * payers, from public payment records, signs a report and posts it to the Hedera Consensus Service.
  * Several independent indexers run; the oracle keeps the median.
  */
@@ -10,7 +10,9 @@ import {
   ROLES, RECORDS, resolveIdentity,
   activeDays,
   computeIndex,
-  dailySeries,
+  bucketSeries,
+  indexVolatilityBps,
+  INDEX_WINDOW,
   fmtUsd,
   agentName,
   nodeOf,
@@ -18,7 +20,6 @@ import {
   perpMarketAbi,
   reportToJson,
   reportTypes,
-  volatilityBps,
   type PayerProfile,
   type Report,
   type ReportMessage,
@@ -73,7 +74,9 @@ async function indexOne(name: string, epoch: number, now: number, always = true)
   const r14 = computeIndex({ agent: agentId, owner: ownerId, payments, profiles, now, rules: { ...rules, windowSec: 14 * DAY } });
   const outside = new Set([...r14.perPayer.keys()].filter((p) => !r14.dropped.ownerFunded.includes(p) && !r14.dropped.noHistory.includes(p)));
   const eligible = (p: { from: string }) => outside.has(p.from.toLowerCase());
-  const daily = dailySeries(payments, now, 14, eligible);
+  // hourly buckets for a one-day window, daily buckets for a week, over the last three windows
+  const bucket = INDEX_WINDOW >= 7 * DAY ? DAY : 3600;
+  const buckets = bucketSeries(payments, now, bucket, Math.min(14 * DAY, 3 * INDEX_WINDOW) / bucket, eligible);
 
   const identity = await resolveIdentity(c.pub, c.names, c.chainId, registry, name);
   const report: Report = {
@@ -83,7 +86,7 @@ async function indexOne(name: string, epoch: number, now: number, always = true)
     revenue: r.revenue,
     payers: r.payers,
     activeDays: activeDays(payments.filter(eligible), now),
-    volBps: volatilityBps(daily),
+    volBps: indexVolatilityBps(buckets, INDEX_WINDOW / bucket),
     owner: (ownerAddr ?? zeroAddress) as Address,
   };
   const signature = await c.wallet.signTypedData({ domain: oracleDomain(c.chainId, c.dep.oracle), types: reportTypes, primaryType: 'Report', message: report });

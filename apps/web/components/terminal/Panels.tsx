@@ -37,7 +37,7 @@ export interface AgentProfile {
     owner: string;
     registrationUrl: string;
     verified: boolean;
-    reputation: { revenue7d: string | null; count: string; indexers: string[] };
+    reputation: { revenue: string | null; count: string; indexers: string[] };
   } | null;
   listing: {
     eligible: boolean;
@@ -141,8 +141,8 @@ export function AgentPanel({ d, p }: { d?: DetailPayload | null; p?: AgentProfil
         ],
         [
           'Reputation',
-          id.reputation.revenue7d
-            ? `${usd(id.reputation.revenue7d, 2)} weekly revenue, confirmed by ${id.reputation.count} indexer report${id.reputation.count === '1' ? '' : 's'}`
+          id.reputation.revenue
+            ? `${usd(id.reputation.revenue, 2)} revenue in 24 hours, confirmed by ${id.reputation.count} indexer report${id.reputation.count === '1' ? '' : 's'}`
             : 'No indexer reports yet',
         ],
       ]

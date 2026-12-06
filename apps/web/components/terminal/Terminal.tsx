@@ -104,7 +104,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   );
   const agents = usePoll<{ agents: AgentRow[] }>(demo ? null : '/api/v1/agents', 30_000);
   const makerList = usePoll<{ makers: MakerDTO[] }>(demo ? null : '/api/v1/makers', 60_000);
-  const week = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=day&days=7` : null, 20_000);
+  const week = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=hour&days=1` : null, 20_000);
   const chartRev = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=${interval}&days=${interval === 'hour' ? 2 : 14}` : null, 20_000);
   const profile = usePoll<AgentProfile>(!demo && selected ? `/api/v1/agents/${selected}` : null, 30_000);
   const shownTab: Tab = !isMarket && (tab === 'trades' || tab === 'funding') ? 'payments' : tab;
@@ -183,7 +183,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
         {profile.data?.records.description && <span className={s.about}>{profile.data.records.description}</span>}
         {m ? (
           <>
-            <Stat name="Revenue, 7 days" tip="What this agent earned from outside customers over the last 7 days. The market follows this number.">
+            <Stat name="Revenue, 24h" tip="What this agent earned from outside customers over the last 24 hours. The market follows this number.">
               {usd(m.index, 2)}
             </Stat>
             <Stat name="Mark price" tip="The price traders are paying now. Above the revenue means traders expect the agent to earn more.">
@@ -201,18 +201,18 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
               <small className={s.muted}>of {usdCompact(m.index)}</small>
             </Stat>
             <Stat name="Max leverage">{m.maxLeverage.toFixed(1)}×</Stat>
-            <Stat name="Customers, 7 days" tip="Distinct outside wallets that paid this agent in the last 7 days. Wallets funded by the owner are left out.">
+            <Stat name="Customers, 24h" tip="Distinct outside wallets that paid this agent in the last 24 hours. Wallets funded by the owner are left out.">
               {m.payers}
             </Stat>
           </>
         ) : agentView ? (
           <>
             <span className={s.tag}>Not trading yet</span>
-            <Stat name="Revenue, 7 days" tip="Everything customers paid this agent in the last 7 days, read from public payment records.">
-              {week.data ? usd(week.data.totals.trailing7d, 2) : '…'}
+            <Stat name="Revenue, 24h" tip="Everything customers paid this agent in the last 24 hours, read from public payment records.">
+              {week.data ? usd(week.data.totals.trailing, 2) : '…'}
             </Stat>
-            <Stat name="Payments, 7 days">{week.data ? week.data.totals.payments.toLocaleString('en-US') : '…'}</Stat>
-            <Stat name="Customers, 7 days" tip="Distinct wallets that paid this agent in the last 7 days.">
+            <Stat name="Payments, 24h">{week.data ? week.data.totals.payments.toLocaleString('en-US') : '…'}</Stat>
+            <Stat name="Customers, 24h" tip="Distinct wallets that paid this agent in the last 24 hours.">
               {week.data ? week.data.totals.payers : '…'}
             </Stat>
           </>
@@ -238,7 +238,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
               <span className={s.legend}>
                 <span>
                   <i />
-                  Revenue, 7 days
+                  Revenue, 24h
                 </span>
                 <span>
                   <i className={s.mk} />

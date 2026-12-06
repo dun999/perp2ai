@@ -30,6 +30,8 @@ import {
   validLabel,
   type AgentText,
   type RevenueSource,
+  INDEX_WINDOW,
+  INDEX_WINDOW_HOURS,
 } from '@perp2ai/core';
 import { loadEnsDeployment } from '@perp2ai/core/deploy';
 import { agentIdFromTx, identityProfile } from './identity';
@@ -112,7 +114,7 @@ export async function agentRevenue(name: string, days: number, interval: 'hour' 
   for (let t = from; t <= now; t += step) buckets.set(t, { revenue: 0n, payments: 0, payers: new Set() });
   const allPayers = new Set<string>();
   let total = 0n;
-  let last7 = 0n;
+  let trailing = 0n;
   for (const p of payments) {
     const b = buckets.get(Math.floor(p.timestamp / step) * step);
     if (b) {
@@ -122,7 +124,7 @@ export async function agentRevenue(name: string, days: number, interval: 'hour' 
     }
     allPayers.add(p.from);
     total += p.amount;
-    if (p.timestamp >= now - 7 * DAY) last7 += p.amount;
+    if (p.timestamp >= now - INDEX_WINDOW) trailing += p.amount;
   }
 
   const index = await currentIndex(name);
@@ -140,9 +142,10 @@ export async function agentRevenue(name: string, days: number, interval: 'hour' 
       revenue: total,
       payments: payments.length,
       payers: allPayers.size,
-      trailing7d: last7,
+      trailing,
+      windowHours: INDEX_WINDOW_HOURS,
     },
-    // What the market settles on: trailing 7-day revenue after dropping owner-funded payers,
+    // What the market settles on: trailing revenue over INDEX_WINDOW after dropping owner-funded payers,
     // payers without independent history, and capping every payer at 10%.
     index,
     series: [...buckets].map(([t, b]) => ({ t, revenue: b.revenue, payments: b.payments, payers: b.payers.size })),

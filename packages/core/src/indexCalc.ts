@@ -1,5 +1,16 @@
 import { DAY } from './units';
 
+/**
+ * The index is an agent's outside revenue over this trailing window. Production uses 7 days; the
+ * hackathon testnet uses 24 hours so markets list and move within a judging session.
+ */
+export const INDEX_WINDOW = DAY;
+export const INDEX_WINDOW_HOURS = INDEX_WINDOW / 3600;
+/** Short label for the window, as shown on stats: "24h" or "7d". */
+export const INDEX_WINDOW_LABEL = INDEX_WINDOW_HOURS <= 48 ? `${INDEX_WINDOW_HOURS}h` : `${INDEX_WINDOW / DAY}d`;
+/** ERC-8004 reputation tag the indexers post the index under. */
+export const REVENUE_TAG = `revenue${INDEX_WINDOW_LABEL}`;
+
 /** One incoming payment to an agent. `from` is an address or Hedera account id. */
 export interface Payment {
   from: string;
@@ -27,7 +38,7 @@ export interface IndexRules {
 }
 
 export const DEFAULT_RULES: IndexRules = {
-  windowSec: 7 * DAY,
+  windowSec: INDEX_WINDOW,
   minPayerAgeSec: 14 * DAY,
   minCounterparties: 2,
   capShare: 0.1,
@@ -43,7 +54,7 @@ export interface IndexResult {
 }
 
 /**
- * Trailing 7-day revenue from outside payers only:
+ * Trailing revenue (INDEX_WINDOW) from outside payers only:
  *  1. drop payers funded by the agent's owner (or by the agent itself),
  *  2. require each payer to have independent history (age and distinct counterparties),
  *  3. cap any single payer at 10% of the resulting index.
@@ -118,26 +129,41 @@ export function cappedSum(amounts: bigint[], share: number): { total: bigint; ca
   return { total: 0n, cap: 0n };
 }
 
-/** Daily revenue totals for the last `days` days, oldest first. */
-export function dailySeries(payments: Payment[], now: number, days: number, include?: (p: Payment) => boolean) {
-  const out = new Array<number>(days).fill(0);
+/** Revenue totals per `bucketSec` for the last `count` buckets, oldest first. */
+export function bucketSeries(payments: Payment[], now: number, bucketSec: number, count: number, include?: (p: Payment) => boolean) {
+  const out = new Array<number>(count).fill(0);
   for (const p of payments) {
     if (include && !include(p)) continue;
     const age = now - p.timestamp;
-    if (age < 0 || age >= days * DAY) continue;
-    out[days - 1 - Math.floor(age / DAY)] += Number(p.amount) / 1e6;
+    if (age < 0 || age >= count * bucketSec) continue;
+    out[count - 1 - Math.floor(age / bucketSec)] += Number(p.amount) / 1e6;
   }
   return out;
 }
 
-/** Weekly revenue volatility in basis points: daily coefficient of variation / sqrt(7). */
-export function volatilityBps(daily: number[]): number {
+/** Daily revenue totals for the last `days` days, oldest first. */
+export const dailySeries = (payments: Payment[], now: number, days: number, include?: (p: Payment) => boolean) =>
+  bucketSeries(payments, now, DAY, days, include);
+
+/**
+ * Volatility of the index, in basis points, from revenue buckets (oldest first) that each cover
+ * 1/`perWindow` of the window: their coefficient of variation / sqrt(perWindow). Buckets before the
+ * first payment are ignored, so a new agent is not penalised for the time before it existed.
+ */
+export function indexVolatilityBps(buckets: number[], perWindow: number): number {
+  const first = buckets.findIndex((x) => x > 0);
+  if (first < 0) return 10_000;
+  return volatilityBps(buckets.slice(first), perWindow);
+}
+
+/** Revenue volatility in basis points: per-bucket coefficient of variation / sqrt(buckets per window). */
+export function volatilityBps(daily: number[], perWindow = 7): number {
   const n = daily.length;
   if (n < 2) return 10_000;
   const mean = daily.reduce((s, x) => s + x, 0) / n;
   if (mean <= 0) return 10_000;
   const variance = daily.reduce((s, x) => s + (x - mean) ** 2, 0) / (n - 1);
-  return Math.min(10_000, Math.round((Math.sqrt(variance) / mean / Math.sqrt(7)) * 10_000));
+  return Math.min(10_000, Math.round((Math.sqrt(variance) / mean / Math.sqrt(perWindow)) * 10_000));
 }
 
 /** Days since the first counted payment. */

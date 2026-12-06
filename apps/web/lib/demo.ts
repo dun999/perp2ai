@@ -64,7 +64,7 @@ export function demoMarkets(chainId: number): MarketsPayload {
     markets,
     stats: {
       markets: markets.length,
-      weeklyRevenue: markets.reduce((s, m) => s + BigInt(m.index), 0n).toString(),
+      indexRevenue: markets.reduce((s, m) => s + BigInt(m.index), 0n).toString(),
       openInterest: markets.reduce((s, m) => s + BigInt(m.oiNotional), 0n).toString(),
     },
   };

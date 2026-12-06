@@ -26,7 +26,7 @@ export interface MarketsPayload {
   chainId: number;
   now: number;
   markets: MarketDTO[];
-  stats: { markets: number; weeklyRevenue: string; openInterest: string };
+  stats: { markets: number; indexRevenue: string; openInterest: string };
 }
 
 export interface SeriesPoint {
@@ -103,7 +103,7 @@ export interface RevenueDTO {
   interval: 'hour' | 'day';
   from: number;
   to: number;
-  totals: { revenue: string; payments: number; payers: number; trailing7d: string };
+  totals: { revenue: string; payments: number; payers: number; trailing: string; windowHours: number };
   index: { revenue: string; payers: number; updatedAt: number } | null;
   series: { t: number; revenue: string; payments: number; payers: number }[];
 }

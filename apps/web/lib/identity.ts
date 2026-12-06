@@ -3,7 +3,7 @@ import {
   HCS_LOCAL_URL, LOCAL_TOPIC, RECORDS, identityAbi, reputationAbi, registrationUrl, resolveIdentity,
   nodeOf, readTopic, oracleDomain, reportTypes, reportFromJson, type ReportMessage,
 } from '@perp2ai/core';
-import { indexOracleAbi } from '@perp2ai/core';
+import { REVENUE_TAG, indexOracleAbi } from '@perp2ai/core';
 import { ApiError } from './api';
 import { CHAIN_ID, IS_LOCAL, RPC_URL, deployment, names, pub } from './server';
 
@@ -65,9 +65,9 @@ export async function identityProfile(name: string) {
   if (!identity) return null;
   const indexers = await pub().readContract({ address: d.oracle, abi: indexOracleAbi, functionName: 'indexers' });
   const [count, value, decimals] = indexers.length
-    ? await pub().readContract({ address: reputation, abi: reputationAbi, functionName: 'getSummary', args: [identity.agentId, indexers, 'revenue7d', 'perp2ai'] })
+    ? await pub().readContract({ address: reputation, abi: reputationAbi, functionName: 'getSummary', args: [identity.agentId, indexers, REVENUE_TAG, 'perp2ai'] })
     : [0n, 0n, 6] as const;
-  return { ...identity, reputation: { revenue7d: count ? value * 1000000n / (10n ** BigInt(decimals)) : null, count, indexers } };
+  return { ...identity, reputation: { tag: REVENUE_TAG, revenue: count ? value * 1000000n / (10n ** BigInt(decimals)) : null, count, indexers } };
 }
 
 export async function publishedReport(name: string, sequence: string) {

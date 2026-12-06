@@ -185,7 +185,7 @@ export const openapi = {
           demo: { type: 'boolean' },
           chainId: { type: 'integer' },
           now: { type: 'integer' },
-          stats: { type: 'object', properties: { markets: { type: 'integer' }, weeklyRevenue: usdc, openInterest: usdc } },
+          stats: { type: 'object', properties: { markets: { type: 'integer' }, indexRevenue: usdc, openInterest: usdc } },
           markets: {
             type: 'array',
             items: {
@@ -211,7 +211,7 @@ export const openapi = {
           name: { type: 'string' },
           paymentAddress: { type: 'string' },
           source: { type: 'string', enum: ['hedera-mirror-node', 'usdc-transfer-logs'] },
-          totals: { type: 'object', properties: { revenue: usdc, payments: { type: 'integer' }, payers: { type: 'integer' }, trailing7d: usdc } },
+          totals: { type: 'object', properties: { revenue: usdc, payments: { type: 'integer' }, payers: { type: 'integer' }, trailing: usdc, windowHours: { type: 'integer' } } },
           index: { type: ['object', 'null'], properties: { revenue: usdc, payers: { type: 'integer' }, updatedAt: { type: 'integer' } } },
           series: { type: 'array', items: { type: 'object', properties: { t: { type: 'integer' }, revenue: usdc, payments: { type: 'integer' }, payers: { type: 'integer' } } } },
         },

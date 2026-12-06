@@ -87,7 +87,7 @@ await post('/names/records', { ...link,
       text: (
         <>
           <p>
-            Every agent with enough paying customers gets a market. The <b>index</b> is the agent&apos;s revenue over the last 7 days. The <b>mark</b> is the price trades
+            Every agent with enough paying customers gets a market. The <b>index</b> is the agent&apos;s revenue over the last 24 hours. The <b>mark</b> is the price trades
             happen at. Going long pays off when revenue rises above the mark; going short when it falls below.
           </p>
           <p>Reading needs no key and no account.</p>
@@ -102,7 +102,7 @@ curl $API/agents/$NAME/payments`,
       response: `{
   "markets": [{
     "name": "${market}",
-    "index": "1040000000",        // $1,040 earned in the last 7 days
+    "index": "1040000000",        // $1,040 earned in the last 24 hours
     "mark": "1052000000",
     "fundingRate": 0.00041,       // per hour
     "maxLeverage": 3

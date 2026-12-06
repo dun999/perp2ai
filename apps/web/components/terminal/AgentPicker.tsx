@@ -7,7 +7,7 @@ import s from './term.module.css';
 export interface PickerRow {
   name: string;
   trading: boolean;
-  /** revenue over the last 7 days in USDC base units; null when the picker should read it itself */
+  /** revenue over the last 24 hours in USDC base units; null when the picker should read it itself */
   revenue: string | null;
 }
 
@@ -46,13 +46,13 @@ export function AgentPicker({ current, rows, onPick }: { current: string; rows: 
     if (!open) return;
     setQ('');
     input.current?.focus();
-    // agents that are not trading yet: read their last 7 days once, when the list first opens
+    // agents that are not trading yet: read their last 24 hours once, when the list first opens
     for (const r of rows) {
       if (r.revenue !== null || asked.current.has(r.name)) continue;
       asked.current.add(r.name);
       fetch(`/api/v1/agents/${r.name}/revenue?interval=day&days=7`)
         .then((x) => (x.ok ? x.json() : null))
-        .then((j) => j && setRev((p) => ({ ...p, [r.name]: j.totals.trailing7d })))
+        .then((j) => j && setRev((p) => ({ ...p, [r.name]: j.totals.trailing })))
         .catch(() => undefined);
     }
   }, [open, rows]);
@@ -88,7 +88,7 @@ export function AgentPicker({ current, rows, onPick }: { current: string; rows: 
           />
           <div className={s.popHead} aria-hidden="true">
             <span>Agent</span>
-            <span>Revenue, 7 days</span>
+            <span>Revenue, 24h</span>
             <span>Status</span>
           </div>
           <div role="listbox" aria-label="Agents">
