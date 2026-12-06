@@ -52,8 +52,12 @@ export function RevenueChart({ index, mark, trades = [], height }: Props) {
     let markPath = mark.map((p, i) => `${i ? 'L' : 'M'}${X(p.t).toFixed(1)} ${Y(Number(p.v) / 1e6).toFixed(1)}`).join('');
     if (mark.length) markPath += `H${X(t1).toFixed(1)}`;
     const ticks = [0.2, 0.5, 0.8].map((f) => lo + (hi - lo) * f);
+    // enough decimals that neighbouring labels differ, even on a flat line
+    const gap = (hi - lo) * 0.3;
+    const digits = gap >= 1 ? 0 : gap >= 0.1 ? 1 : 2;
+    const tickLabel = (v: number) => (v >= 10_000 ? usdCompact(v) : usd(v, digits));
     const days = Math.round((t1 - t0) / 86_400);
-    return { X, Y, step, area, markPath, ticks, days, t0, t1, right, bottom, shown };
+    return { X, Y, step, area, markPath, ticks, tickLabel, days, t0, t1, right, bottom, shown };
   }, [W, H, index, mark, trades]);
 
   const onMove = (e: React.PointerEvent) => {
@@ -83,7 +87,7 @@ export function RevenueChart({ index, mark, trades = [], height }: Props) {
           {g.ticks.map((v) => (
             <Fragment key={v}>
               <line className="gridline" x1={0} x2={W - g.right} y1={g.Y(v)} y2={g.Y(v)} />
-              <text x={W - 1} y={g.Y(v) + 4} textAnchor="end">{usdCompact(v)}</text>
+              <text x={W - 1} y={g.Y(v) + 4} textAnchor="end">{g.tickLabel(v)}</text>
             </Fragment>
           ))}
           <path className="ix" d={g.step} />
