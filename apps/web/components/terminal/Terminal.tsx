@@ -1,10 +1,9 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppNav } from '../AppNav';
 import { RevenueChart } from '../RevenueChart';
-import { TradePanel } from '../TradePanel';
+import { TradePanel, WalletBox } from '../TradePanel';
 import { useWallet } from '../Wallet';
 import { pct, usd, usdCompact } from '@/lib/fmt';
 import type { DetailPayload, MakerDTO, MarketDTO, MarketsPayload, PaymentsDTO, RevenueDTO } from '@/lib/types';
@@ -90,7 +89,8 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   const demo = data.demo;
 
   const [selected, setSelected] = useState(initialDetail?.market.name ?? initialName ?? markets[0]?.name ?? '');
-  const [tab, setTab] = useState<Tab>(initialDetail || !initialName ? 'trades' : 'payments');
+  // your positions first, as on any exchange; the agent's payments and details are one click away
+  const [tab, setTab] = useState<Tab>('positions');
   const [interval, setIntervalKind] = useState<'hour' | 'day'>('hour');
 
   const listed = useMemo(() => new Set(markets.map((x) => x.name)), [markets]);
@@ -108,7 +108,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   const week = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=hour&days=1` : null, 20_000);
   const chartRev = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=${interval}&days=${interval === 'hour' ? 2 : 14}` : null, 20_000);
   const profile = usePoll<AgentProfile>(!demo && selected ? `/api/v1/agents/${selected}` : null, 30_000);
-  const shownTab: Tab = !isMarket && (tab === 'trades' || tab === 'funding') ? 'payments' : tab;
+  const shownTab: Tab = !isMarket && (tab === 'trades' || tab === 'funding') ? 'positions' : tab;
   const w = useWallet();
   const { acct, reload } = useAccount(demo ? null : w.address);
   const openCount = acct?.markets.filter((p) => p.side !== 'flat').length ?? 0;
@@ -168,7 +168,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   const positionsTab: [Tab, string] = ['positions', openCount ? `Positions (${openCount})` : 'Positions'];
   const tabs: [Tab, string][] = isMarket
     ? [positionsTab, ['trades', 'Trades'], ['funding', 'Funding'], ['payments', 'Payments'], ['agent', 'Agent']]
-    : [['payments', 'Payments'], ['agent', 'Agent'], positionsTab];
+    : [positionsTab, ['payments', 'Payments'], ['agent', 'Agent']];
 
   return (
     <div className={s.term}>
@@ -197,7 +197,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
             <Stat name="Next funding">
               <Countdown />
             </Stat>
-            <Stat name="Open interest" tip="Value of all open positions. Each side is capped at one week of the agent's revenue.">
+            <Stat name="Open interest" tip="Value of all open positions. Each side is capped at one day of the agent's revenue.">
               {usdCompact(m.oiNotional)}
               <small className={s.muted}>of {usdCompact(m.index)}</small>
             </Stat>
@@ -331,9 +331,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
                   <span className={prog?.reported ? s.up : s.muted}>{prog ? (prog.reported ? 'Yes' : 'Waiting') : '…'}</span>
                 </div>
               </div>
-              <Link className={s.secondary} href={`/list?name=${encodeURIComponent(selected)}`}>
-                Listing details
-              </Link>
+              <WalletBox acct={acct} reload={reload} />
             </div>
           )}
           {demo && !m && <p className={s.note}>No market selected.</p>}

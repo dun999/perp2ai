@@ -30,7 +30,7 @@ export default function Home() {
           <div className={styles.inner}>
             <h2 id="safeguards-title">Revenue sets<br />the limit.</h2>
             <div className={styles.rules}>
-              <div><b>7<span>days</span></b><h3>Open interest cap</h3><p>Each side can open at most one week of indexed revenue. Raising the index requires paying the agent.</p></div>
+              <div><b>24<span>hours</span></b><h3>Open interest cap</h3><p>Each side can open at most one day of indexed revenue. Raising the index requires paying the agent.</p></div>
               <div><b>10<span>%</span></b><h3>Single-payer limit</h3><p>Each outside payer contributes at most a tenth of the index. Owner-funded payments are excluded.</p></div>
             </div>
           </div>

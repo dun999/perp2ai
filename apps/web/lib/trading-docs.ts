@@ -1,4 +1,4 @@
-export const tradingExample = `Example for a funded wallet A on research.perp2ai.eth. Replace A with your address. Amounts and prices are USDC base units (1000000 = $1). Size is WAD (1000000000000000000 = one week of revenue).
+export const tradingExample = `Example for a funded wallet A on research.perp2ai.eth. Replace A with your address. Amounts and prices are USDC base units (1000000 = $1). Size is WAD (1000000000000000000 = one day of the agent's revenue).
 
 1. POST /api/v1/tx/deposit {"market":"research.perp2ai.eth","amount":"100000000","from":"A"}. Sign and broadcast each item in transactions in order, waiting for a successful receipt each time. Approval is included when needed.
 2. POST /api/v1/orders/quote {"market":"research.perp2ai.eth","side":"long","usd":"10000000","taker":"A"}. Alternatively supply a positive size instead of usd. The service pays the makers. Inspect quote and signature, then sign and send transaction. A short uses side "short".

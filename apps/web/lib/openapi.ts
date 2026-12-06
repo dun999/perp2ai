@@ -64,6 +64,13 @@ export const openapi = {
         200: ok('Hourly rates in WAD, next funding in Unix seconds', object({ market, rateWad: integer, whoPays: { enum: ['longs pay shorts', 'shorts pay longs', 'none'] },
           nextFundingTime: integer, history: array(object({ hour: integer, premium: usdc, rateWad: integer })) })), 404: err } },
     },
+    '/api/v1/markets/{name}/positions': {
+      get: { summary: 'Open interest split into longs and shorts, and every open position', operationId: 'positions', parameters: [name], responses: {
+        200: ok('USDC amounts in 6 decimals at the current mark; sizes in WAD units of the index', object({ market, mark: usdc, index: usdc,
+          openInterest: object({ size: integer, notional: usdc, cap: usdc, used: { type: 'number', description: 'share of the cap in use, 0 to 1' },
+            long: object({ positions: integer, notional: usdc }), short: object({ positions: integer, notional: usdc }) }),
+          positions: array(object({ address: addr, name: { type: ['string', 'null'] }, side: { enum: ['long', 'short'] }, size: integer, notional: usdc, entry: usdc, margin: usdc, unrealizedPnl: usdc })) })), 404: err } },
+    },
     '/api/v1/orders/quote': post('quote', 'Buy signed maker quotes and build the best trade', {
       type: 'object', required: ['market', 'side', 'taker'], oneOf: [{ required: ['size'] }, { required: ['usd'] }],
       properties: { market, side: { enum: ['long', 'short'] }, size: integer, usd: usdc, taker: addr,
@@ -197,7 +204,7 @@ export const openapi = {
                 premium: { type: 'number' },
                 fundingRate: { type: 'number', description: 'this hour, as a fraction of the index' },
                 oiNotional: usdc,
-                oiUsed: { type: 'number', description: 'share of the open-interest cap (one week of revenue) in use' },
+                oiUsed: { type: 'number', description: 'share of the open-interest cap (one day of revenue) in use' },
                 maxLeverage: { type: 'number' },
                 payers: { type: 'integer' },
               },

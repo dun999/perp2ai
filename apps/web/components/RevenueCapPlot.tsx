@@ -1,6 +1,6 @@
 export function RevenueCapPlot() {
   return (
-    <svg viewBox="0 0 420 216" role="img" aria-label="As a position grows from zero to one week of revenue, the illustrative gain from adding a payment rises from zero to the payment amount.">
+    <svg viewBox="0 0 420 216" role="img" aria-label="As a position grows from zero to one day of revenue, the illustrative gain from adding a payment rises from zero to the payment amount.">
       <defs>
         <linearGradient id="cap-area" x1="0" y1="0" x2="0" y2="1">
           <stop stopColor="#b565ff" stopOpacity=".20" />

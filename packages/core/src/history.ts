@@ -69,7 +69,7 @@ const fundingEvent = parseAbiItem('event FundingAccrued(bytes32 indexed market, 
 
 export interface FundingPoint {
   t: number;
-  /** premium charged this hour, USDC per unit (one week of revenue); + means longs paid shorts */
+  /** premium charged this hour, USDC per unit (one day of revenue); + means longs paid shorts */
   premium: bigint;
   cumFunding: bigint;
 }

@@ -48,7 +48,7 @@ await every(pace(4000, 300_000), async () => {
   const r = await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'trade', args: [best.quote, best.signature] }) });
   if (r.status !== 'success') return;
   const units = Number(-target) / Number(WAD);
-  const disclosure = `short ${units.toFixed(2)} of weekly revenue (cap 1.00 = ${fmtUsd(m.index)})`;
+  const disclosure = `short ${units.toFixed(2)} of daily revenue (cap 1.00 = ${fmtUsd(m.index)})`;
   await c.pub.waitForTransactionReceipt({ hash: await c.nameWriter.setText(name, RECORDS.hedge, disclosure) });
   c.log(`${name}: hedged, ${disclosure}, disclosed in ${RECORDS.hedge}`);
   done = true;

@@ -11,6 +11,66 @@ const PCTS = [10, 25, 50, 100];
 /** Seconds a price is offered before asking again; makers sign quotes for longer than this. */
 const PRICE_LIFE = 60;
 
+async function requestFaucet(address: string) {
+  const r = await fetch('/api/faucet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address }) });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error);
+  return (j.message as string | undefined) ?? 'Sent test USDC to your wallet.';
+}
+
+/** For an agent that is not trading yet: connect, see your balance and get test USDC, so you are ready when it opens. */
+export function WalletBox({ acct, reload }: { acct: Account | null; reload: () => void }) {
+  const w = useWallet();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const run = async (fn: () => Promise<string | void>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const text = await fn();
+      if (text) setMsg({ ok: true, text });
+      reload();
+    } catch (e) {
+      setMsg({ ok: false, text: errText(e) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const wallet = acct ? fromBase(acct.walletUsdc) : null;
+  return (
+    <div className={s.walletBox}>
+      {!w.address ? (
+        <>
+          <p className={s.obHint}>Connect now and get test USDC, so you can trade as soon as it opens.</p>
+          <button className="btn block" disabled={busy} onClick={() => run(w.connectBrowser)}>
+            Connect wallet
+          </button>
+          {w.cfg.local && (
+            <button className="btn quiet block" onClick={w.connectLocal}>
+              Use local test wallet
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          <div className={s.obRow}>
+            <span>Your wallet</span>
+            <span className={s.num}>{wallet === null ? '…' : `${usd(wallet, 2)} USDC`}</span>
+          </div>
+          {w.cfg.faucet && (wallet ?? 0) < 100 ? (
+            <button className="btn block" disabled={busy} onClick={() => run(() => requestFaucet(w.address!))}>
+              {busy ? 'Sending…' : 'Get test USDC'}
+            </button>
+          ) : (
+            <p className={s.obHint}>You are ready. Trading starts here when the market opens.</p>
+          )}
+        </>
+      )}
+      {msg && <p className={`msg ${msg.ok ? 'ok' : 'err'}`}>{msg.text}</p>}
+    </div>
+  );
+}
+
 /** The order box. A person trades through the same /api/v1 calls an agent makes, then signs in their wallet. */
 export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; demo: boolean; acct: Account | null; reload: () => void }) {
   const w = useWallet();
@@ -125,15 +185,14 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
       return `${mode === 'add' ? 'Added' : 'Withdrew'} ${usd(Number(n) / 1e6, 2)}.`;
     });
 
-  const faucet = () =>
-    run('faucet', async () => {
-      const r = await fetch('/api/faucet', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ address: w.address }) });
-      const j = await r.json();
-      if (!r.ok) throw new Error(j.error);
-      return j.message ?? 'Sent test USDC.';
-    });
+  const faucet = () => run('faucet', () => requestFaucet(w.address!));
 
-  const showMarginForm = marginForm ?? (acct && margin <= 0 ? 'add' : null);
+  // one next action at a time: test USDC, then margin, then the order
+  const needFunds = !!w.cfg.faucet && !!acct && wallet <= 0 && margin <= 0;
+  // with no confirmed revenue the market has no room for new positions; with a full cap only closing works
+  const paused = BigInt(market.index) === 0n;
+  const full = market.oiUsed >= 0.999;
+  const showMarginForm = needFunds ? null : (marginForm ?? (acct && margin <= 0 ? 'add' : null));
   const left = quote ? PRICE_LIFE - (now - quoteAt) : 0;
 
   return (
@@ -158,9 +217,16 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
           <span>Wallet</span>
           <span className={s.num}>{acct ? `${usd(wallet, 2)} USDC` : '…'}</span>
         </div>
-        {showMarginForm ? (
+        {needFunds ? (
           <>
-            {margin <= 0 && !marginForm && <p className={s.obHint}>Add margin to start trading. It stays yours and you can withdraw it any time.</p>}
+            <p className={s.obHint}>Step 1: get free test USDC to trade with.</p>
+            <button className="btn block" disabled={!!busy} onClick={faucet}>
+              {busy === 'faucet' ? 'Sending…' : 'Get test USDC'}
+            </button>
+          </>
+        ) : showMarginForm ? (
+          <>
+            {margin <= 0 && !marginForm && <p className={s.obHint}>Step 2: move some USDC in as margin. It stays yours and you can withdraw it any time.</p>}
             <div className={s.obInput}>
               <input inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Margin amount in USDC" />
               <span>USDC</span>
@@ -182,7 +248,7 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
             <button onClick={() => setMarginForm('withdraw')}>Withdraw</button>
           </div>
         )}
-        {w.cfg.faucet && acct && wallet < 100 && (
+        {w.cfg.faucet && acct && !needFunds && wallet < 100 && (
           <button className={`btn block sm ${s.onGrey}`} disabled={!!busy} onClick={faucet}>
             {busy === 'faucet' ? 'Sending…' : 'Get test USDC'}
           </button>
@@ -250,9 +316,18 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
           </button>
         </div>
       ) : (
-        <button className="btn block" disabled={!!busy || sizeUsd <= 0} onClick={getPrice}>
-          {busy === 'quote' ? 'Asking market makers…' : `Get price to go ${side}`}
-        </button>
+        <>
+          {(paused || full) && (
+            <p className={s.obHint}>
+              {paused
+                ? 'Paused: fewer than 10 customers paid this agent in the last 24 hours, so no new positions can open. You can still close yours.'
+                : 'This market is full. New positions open when others close.'}
+            </p>
+          )}
+          <button className="btn block" disabled={!!busy || sizeUsd <= 0 || margin <= 0 || paused || full} onClick={getPrice}>
+            {busy === 'quote' ? 'Asking market makers…' : paused ? 'Paused' : full ? 'Market full' : margin <= 0 ? 'Add margin first' : `Get price to go ${side}`}
+          </button>
+        </>
       )}
       {msg && <p className={`msg ${msg.ok ? 'ok' : 'err'}`}>{msg.text}</p>}
 

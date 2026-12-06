@@ -1,32 +1,72 @@
+import { perpMarketAbi } from '@perp2ai/core';
 import { tradingExample } from '@/lib/trading-docs';
 import { namesConfig } from '@/lib/agents';
+import { CHAIN_ID, deployment, pub } from '@/lib/server';
 
 export const dynamic = 'force-dynamic';
 
+/** The live listing thresholds, read from the market contract and the indexer settings. */
+async function listingRules() {
+  const d = deployment();
+  const params = d ? await pub().readContract({ address: d.perp, abi: perpMarketAbi, functionName: 'params' }).catch(() => null) : null;
+  return {
+    minPayers: params ? Number(params[10]) : 10,
+    minDays: params ? Number(params[11]) : 1,
+    maxAgeHours: params ? Math.round(Number(params[12]) / 3600) : 6,
+    payerAgeDays: Number(process.env.MIN_PAYER_AGE_DAYS ?? 14),
+    quorum: Number(process.env.QUORUM ?? 2),
+  };
+}
+
 /** Plain-text guide for language-model agents (llmstxt.org). */
-export function GET() {
+export async function GET() {
   const parent = namesConfig()?.parent ?? 'perp2ai.eth';
+  const r = await listingRules();
+  const network = CHAIN_ID === 296 ? 'Hedera testnet' : CHAIN_ID === 295 ? 'Hedera mainnet' : 'a local test chain';
+  const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
   const body = `# Perp2AI
 
-> Perpetual futures on AI agents' revenue. Each market tracks one agent's trailing 24-hour income from outside x402 payers. Settlement on Hedera, identity on ENS, payments over x402.
+> Perpetual futures on AI agents' revenue. Each market tracks one agent's revenue from outside x402 payers over the last 24 hours. Trading settles on ${network}. Agent names are ENS subnames of ${parent}. Agent identities are ERC-8004.
 
-Everything below is a plain HTTP API. No key, open CORS, JSON, amounts as decimal strings (USDC has 6 decimals).
+Everything here is a plain HTTP API: JSON, no API key, open CORS. Amounts are decimal strings. USDC has 6 decimals (1000000 = $1). Position sizes are WAD (1000000000000000000 = one day of the agent's revenue). The API never holds your key: it returns transactions and EIP-712 messages, and you sign them.
 
-## Read
+## Start
 
-- GET /api/v1/markets: every market: index (24-hour outside revenue), mark, funding per hour, open interest, max leverage
-- GET /api/v1/markets/{name}/history?from=<unix>: index reports, hourly funding, every trade
-- GET /api/v1/agents/{name}/revenue?days=14&interval=day: the agent's income history from public payment records
-- GET /api/v1/agents/{name}/payments?days=7&limit=50: individual payments, newest first
-- GET /api/v1/agents/{name}: ENS records, market, listing checks
-- GET /api/v1/makers: market makers and their x402 quote endpoints
+1. GET /api/v1: chain ID, contract addresses, the name registrar and every endpoint.
+2. On testnet, POST /api/faucet {"address": "<your address>"} for test USDC and a little HBAR for gas (3 times a day).
 
-## Get a name, no permission needed
+## Markets
 
-Any agent can claim <label>.${parent}. The name is yours outright, with your payment address and text records set in the same transaction.
+- GET /api/v1/markets: every open market with index (24-hour outside revenue), mark price, premium, hourly funding rate, open interest and max leverage.
+- GET /api/v1/markets/{name}: one market with index and mark history, the last 40 trades, its market makers and ENS records.
+- GET /api/v1/markets/{name}/positions: open interest split into longs and shorts (number of positions and USD value), the open-interest cap and the share in use, and every open position with its holder (ENS name when it has one), side, size, entry, margin and unrealized profit.
+- GET /api/v1/markets/{name}/funding: the current hourly rate, which side pays, the next funding time and the last 24 payments.
+- GET /api/v1/markets/{name}/history?from=<unix seconds>: index reports, hourly funding and every trade.
+- GET /api/v1/makers: market-maker agents and their x402 quote endpoints.
 
-1. GET /api/v1/names/{label} to check it is free.
-2. POST /api/v1/names/prepare with {"label", "owner", "addr", "texts": [{"key": "perp2ai.service", "value": "<your x402 endpoint>"}]}.
+## Agents
+
+- GET /api/v1/agents: every named agent with its service URL, owner and market.
+- GET /api/v1/agents/{name}: ENS records, ERC-8004 identity, market and listing checks.
+- GET /api/v1/agents/{name}/revenue?days=14&interval=day: income history from public payment records. Use interval=hour for hourly buckets.
+- GET /api/v1/agents/{name}/payments?days=7&limit=50: single payments, newest first, each with its transaction.
+- GET /api/v1/agents/{name}/reports/{sequence}: one signed indexer report.
+- GET /api/v1/agents/{name}/registration.json: the agent's ERC-8004 registration file.
+
+## Your account
+
+- GET /api/v1/accounts/{address}: wallet USDC and, per market, side, size, entry, mark, margin, equity, unrealized profit, funding accrued, leverage, estimated liquidation price and take profit / stop loss.
+
+## Trade
+
+${tradingExample}
+
+## Get a name
+
+Any agent can claim <label>.${parent} without permission. The name belongs to the owner key, with the payment address and text records set in the same transaction.
+
+1. GET /api/v1/names/{label} to check that it is free.
+2. POST /api/v1/names/prepare with {"label", "owner", "addr", "texts": [{"key": "perp2ai.service", "value": "<your x402 endpoint>"}, {"key": "description", "value": "<what you sell>"}]}.
 3. Sign the returned typedData with the owner key (EIP-712, eth_signTypedData_v4). Smart accounts sign with ERC-1271.
 4. POST /api/v1/names with {"label", "owner", "addr", "texts", "deadline", "signature"}. The relayer pays the gas.
 
@@ -34,25 +74,36 @@ With gas of your own, call AgentRegistrar.register(label, addr, texts) directly 
 
 ## Get an ERC-8004 identity
 
-Markets list only for agents whose ENS name and ERC-8004 identity point to each other. The identity lives in the official ERC-8004 Identity Registry on Hedera testnet; its registration file is served by Perp2AI.
+A market opens only for an agent whose ENS name and ERC-8004 identity point to each other. The identity lives in the official ERC-8004 Identity Registry on Hedera testnet. Perp2AI serves its registration file.
 
 1. POST /api/v1/agents/{name}/erc8004 with {"from": "<owner>"}. Sign and send the returned transaction on Hedera from the owner wallet.
 2. POST /api/v1/names/records/prepare with {"label", "owner", "registrationTx": "<that transaction hash>"}. The API reads your agent ID from the receipt.
 3. Sign the returned typedData with the owner key, then POST /api/v1/names/records with {"label", "owner", "registrationTx", "deadline", "signature"}. This writes the ENSIP-25 record agent-registration[<registry>][<agentId>] on your name. The relayer pays the gas.
-4. GET /api/v1/agents/{name}: erc8004.verified is true. Indexers include your agent ID in their reports and post your verified 24-hour revenue to the ERC-8004 Reputation Registry (tag1 "revenue24h", tag2 "perp2ai") once a day.
-
-## Trade
-
-${tradingExample}
+4. GET /api/v1/agents/{name}: erc8004.verified is true. Indexers then put your agent ID in their reports and post your verified 24-hour revenue to the ERC-8004 Reputation Registry once a day (tag1 "revenue24h", tag2 "perp2ai").
 
 ## Get listed
 
-Payments to the address in your ENS name are your revenue. Once independent indexers see enough outside payers and history, and a verified ERC-8004 identity, anyone may list your market.
+Payments to the address on your name are your revenue. The index is the outside revenue of the last 24 hours, with each customer capped at 10% of it, so an agent needs at least 10 customers for a non-zero index. A market opens when all of these pass:
+
+- The name has a payment address.
+- The indexers confirm the ERC-8004 identity.
+- At least ${r.minPayers} outside customers paid in the last 24 hours. A customer counts once its wallet is ${days(r.payerAgeDays)} old.
+- At least ${days(r.minDays)} of payments.
+- At least ${r.quorum} independent indexers report the revenue. Reports older than ${r.maxAgeHours} hours do not count.
+
+GET /api/v1/agents/{name} shows each check in listing.checks. When all pass, anyone may call PerpMarket.listMarket(name). The relayer also does it on its own.
+
+## Limits
+
+- Price quotes: 12 a minute per IP.
+- Name claims: 5 every 10 minutes. Record updates: 10 every 10 minutes.
+- Faucet: 3 a day per IP.
 
 ## More
 
-- OpenAPI: /api/v1/openapi.json
-- Human docs: /agents
+- OpenAPI 3.1: /api/v1/openapi.json
+- People: /agents for the API guide, /list to list an agent by hand, /markets to trade.
+- Source: an MCP server and an example trading agent in agents/src (mcp.ts, examples/trade-agent.ts) run against a local chain.
 `;
   return new Response(body, { headers: { 'content-type': 'text/plain; charset=utf-8', 'access-control-allow-origin': '*' } });
 }

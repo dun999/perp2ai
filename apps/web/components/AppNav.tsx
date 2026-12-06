@@ -28,11 +28,16 @@ export function AppNav({ current }: { current: Page }) {
         ))}
       </nav>
       <div className="appbar-right">
-        <span className="appbar-net">Hedera testnet</span>
+        <Network />
         <Account />
       </div>
     </header>
   );
+}
+
+function Network() {
+  const w = useWallet();
+  return <span className="appbar-net">{w.cfg.local ? 'Local test chain' : 'Hedera testnet'}</span>;
 }
 
 function Account() {

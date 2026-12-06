@@ -23,6 +23,7 @@ export async function GET() {
         'GET  /api/v1/markets/{name}/history?from=',
         'GET  /api/v1/accounts/{address}',
         'GET  /api/v1/markets/{name}/funding',
+        'GET  /api/v1/markets/{name}/positions',
         'POST /api/v1/orders/quote',
         'POST /api/v1/orders/close',
         'POST /api/v1/tx/deposit',

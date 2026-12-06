@@ -192,7 +192,7 @@ export async function marketHistory(name: string, fromSec: number) {
     name,
     market: id,
     chainId: CHAIN_ID,
-    units: { price: 'USDC (6 decimals) of weekly revenue', size: 'WAD (1e18) units of one week of revenue', premium: 'USDC per unit, + means longs paid shorts' },
+    units: { price: 'USDC (6 decimals) of 24-hour revenue', size: 'WAD (1e18) units of one day of revenue', premium: 'USDC per unit, + means longs paid shorts' },
     index: keep(idx).map((x) => ({ t: x.t, revenue: x.revenue, payers: x.payers })),
     funding: keep(funding).map((f) => ({ t: f.t, premium: f.premium })),
     trades: keep(trades).map((t) => ({ t: t.t, side: t.size > 0n ? 'buy' : 'sell', size: t.size < 0n ? -t.size : t.size, price: t.price, mark: t.mark, taker: t.taker, maker: t.maker, tx: t.tx })),
