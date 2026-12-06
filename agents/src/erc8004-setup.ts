@@ -1,8 +1,9 @@
 /** Register or repair the eight demo identities. The live entry point targets Hedera testnet and Sepolia. */
-import { getAddress, parseEventLogs, stringToHex, zeroAddress, type Address, type Hex } from 'viem';
+import { getAddress, parseEther, parseEventLogs, stringToHex, zeroAddress, type Address, type Hex } from 'viem';
 import {
   DEMO_AGENTS, DEMO_MAKERS, ROLES, RECORDS, RegistrarNames, agentRegistrarAbi, identityAbi, reputationAbi,
-  identityHint, ensIdentityKey, labelOf, localKey, nodeOf, publicClientFor, registerAgentName, registrationUrl, resolveIdentity,
+  identityHint, ensIdentityKey, labelOf, localKey, nodeOf, publicClientFor, registrationUrl, resolveIdentity,
+  signRegistration, submitRegistration, updateTextsTypedData,
 } from '@perp2ai/core';
 import { loadDeployment, loadEnsDeployment } from '@perp2ai/core/deploy';
 import { walletFor } from './lib/ctx';
@@ -28,6 +29,11 @@ if (await pub.getChainId() !== chainId || await ens.getChainId() !== ensChainId)
 const repIdentity = await pub.readContract({ address: d.reputationRegistry, abi: reputationAbi, functionName: 'getIdentityRegistry' });
 if (getAddress(repIdentity) !== getAddress(registry)) throw new Error('reputation registry uses a different identity registry');
 const names = new RegistrarNames(ens, registrar, local ? 'local' : 'ens');
+// names and records are signed by each owner and submitted by the relayer, the same gasless path agents use
+const relayer = walletFor(local ? localKey(ROLES.ensRelayer) : (env('ENS_RELAYER_KEY') as Hex), ensChainId, ensRpc);
+// on Hedera each owner sends its own identity transaction; thin accounts get a small top-up first
+const funder = local ? null : walletFor(env('FUNDER_KEY') as Hex, chainId, rpc);
+const MIN_HBAR = parseEther('1.2');
 const parent = await ens.readContract({ address: registrar, abi: agentRegistrarAbi, functionName: 'parentName' });
 const roleKey = (index: number, variable: string): Hex => {
   if (local) return localKey(index);
@@ -56,12 +62,20 @@ for (const participant of participants) {
   const node = nodeOf(name);
   const nameOwner = await names.owner(name);
   if (!nameOwner || nameOwner === zeroAddress) {
-    await registerAgentName(ensWallet, ens, registrar, { label, addr: participant.payment ?? owner, texts });
+    const { request, signature } = await signRegistration(ensWallet, ens, registrar, { label, addr: participant.payment ?? owner, texts });
+    await submitRegistration(relayer, ens, registrar, request, signature);
   } else if (getAddress(nameOwner) !== owner) throw new Error(`${name} belongs to a different ENS owner`);
   const identity = await resolveIdentity(pub, names, chainId, registry, name);
   if (identity && getAddress(identity.owner) !== owner) throw new Error(`${name} links to another identity owner`);
   let id = identity?.agentId;
   const uri = registrationUrl(base, name);
+  if (!id && funder) {
+    const balance = await pub.getBalance({ address: owner });
+    if (balance < MIN_HBAR) {
+      const tx = await funder.sendTransaction({ to: owner, value: MIN_HBAR - balance });
+      if ((await pub.waitForTransactionReceipt({ hash: tx })).status !== 'success') throw new Error(`top-up failed for ${name}`);
+    }
+  }
   if (!id) {
     const tx = await wallet.writeContract({ address: registry, abi: identityAbi, functionName: 'register', args: [uri, [{ metadataKey: 'ens', metadataValue: stringToHex(name) }]] });
     const r = await pub.waitForTransactionReceipt({ hash: tx });
@@ -74,9 +88,17 @@ for (const participant of participants) {
     const tx = await wallet.writeContract({ address: registry, abi: identityAbi, functionName: 'setAgentURI', args: [id, uri] });
     if ((await pub.waitForTransactionReceipt({ hash: tx })).status !== 'success') throw new Error('agentURI update failed');
   }
-  for (const [k, v] of [[ensIdentityKey(chainId, registry, id), '1'], [identityHint, id.toString()]]) {
-    if (await names.text(name, k) === v) continue;
-    const tx = await ensWallet.writeContract({ address: registrar, abi: agentRegistrarAbi, functionName: 'setText', args: [node, k, v] });
+  const wanted = [{ key: ensIdentityKey(chainId, registry, id), value: '1' }, { key: identityHint, value: id.toString() }];
+  const missing = [];
+  for (const t of wanted) if ((await names.text(name, t.key)) !== t.value) missing.push(t);
+  if (missing.length) {
+    const [nonce, block] = await Promise.all([
+      ens.readContract({ address: registrar, abi: agentRegistrarAbi, functionName: 'nonces', args: [owner] }),
+      ens.getBlock(),
+    ]);
+    const deadline = block.timestamp + 3600n;
+    const signature = await ensWallet.signTypedData({ account: ensWallet.account, ...updateTextsTypedData(ensChainId, registrar, { node, owner, texts: missing, nonce, deadline }) });
+    const tx = await relayer.writeContract({ address: registrar, abi: agentRegistrarAbi, functionName: 'setTextsFor', args: [node, owner, missing, deadline, signature] });
     if ((await ens.waitForTransactionReceipt({ hash: tx })).status !== 'success') throw new Error(`ENS update failed for ${name}`);
   }
   console.log(`${name} linked to ERC-8004 agent ${id}`);

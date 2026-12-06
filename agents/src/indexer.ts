@@ -90,8 +90,13 @@ async function indexOne(name: string, epoch: number, now: number, always = true)
   const msg: ReportMessage = { type: 'perp2ai.report', name, indexer: me, report: reportToJson(report), signature };
   const sequence = await c.hcs.publisher.publish(c.hcs.topic, JSON.stringify(msg));
   if (sequence && report.agentId) {
-    const endpoint = await c.names.text(name, RECORDS.service) || await c.names.text(name, RECORDS.quote) || '';
-    await feedback.publish(msg, sequence, endpoint);
+    // reputation is a by-product; a failed post (e.g. low HBAR) must never stop revenue reporting
+    try {
+      const endpoint = (await c.names.text(name, RECORDS.service)) || (await c.names.text(name, RECORDS.quote)) || '';
+      await feedback.publish(msg, sequence, endpoint);
+    } catch (e) {
+      c.log(`reputation post for ${name} failed: ${(e as Error).message.split('\n')[0]}`);
+    }
   }
 
   const drops = [

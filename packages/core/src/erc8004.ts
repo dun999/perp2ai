@@ -74,7 +74,12 @@ class MetadataIndex {
 }
 const indexes = new WeakMap<PublicClient, Map<Address, MetadataIndex>>();
 
-export async function resolveIdentity(pub: PublicClient, ns: NameService, chainId: number, registry: Address, name: string) {
+/**
+ * The identity linked to an ENS name, or null. The `perp2ai.agentId` record is the fast path. Scanning
+ * registry events for names without it is only practical on a local chain; on a public network it would
+ * walk months of blocks inside a request, so it is off there and the record is required.
+ */
+export async function resolveIdentity(pub: PublicClient, ns: NameService, chainId: number, registry: Address, name: string, scan = chainId === 31337) {
   const contract = { address: registry, abi: identityAbi } as const;
   async function read(id: bigint) {
     const ens = !!await ns.text(name, ensIdentityKey(chainId, registry, id));
@@ -92,8 +97,9 @@ export async function resolveIdentity(pub: PublicClient, ns: NameService, chainI
   const id = hint && /^[1-9]\d{0,77}$/.test(hint) ? BigInt(hint) : 0n;
   if (id && id <= maxUint256) {
     const fast = await read(id);
-    if (fast?.verified) return fast;
+    if (fast?.verified || !scan) return fast;
   }
+  if (!scan) return null;
   let byAddress = indexes.get(pub);
   if (!byAddress) indexes.set(pub, byAddress = new Map());
   let index = byAddress.get(registry);
