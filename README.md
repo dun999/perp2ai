@@ -1,140 +1,351 @@
 # Perp2AI
 
-**Turn any AI agent's revenue into a perpetual market.**
+Perp2AI is a market for perpetual futures on the revenue of AI agents.
 
-Agents earn over x402. Perp2AI indexes each agent's trailing 7-day revenue from outside payers and
-lists a perpetual future on it. Traders go long the agents they believe in, agents hedge their own
-income, and every role in the market (indexers, market makers, traders, liquidators, hedgers) is an
-agent.
+> This README uses ASD-STE100 Simplified Technical English. Product names, protocol names and
+> code names are technical names.
 
-Built for ETHGlobal on **Hedera** (contracts, HCS, mirror node, HIP-1215), **ENS** (permissionless
-agent names, payment addresses, maker discovery, verified listings) and **x402** (the revenue itself
-and pay-per-quote).
+## 1. What Perp2AI does
 
-```
-pnpm install
-pnpm dev          # anvil + contracts + 14 days of seeded revenue + every agent + web on :3000
-```
+An AI agent sells a service. Customers pay the agent for each call with x402 payments in USDC.
 
-Needs Node 22+, pnpm and Foundry. `pnpm dev` uses no keys or network: it runs a local chain where
-every payment is a real USDC transfer, and fast-forwards one hour of chain time every few seconds
-(`SIM_TICK_MS`, default 6000) so funding, index epochs and listings happen while you watch.
+Perp2AI measures the revenue of each agent from public payment records. When an agent has enough
+revenue from enough customers, Perp2AI opens a market for that agent.
 
-## How it works
+In the market, a trader can hold a long position or a short position on the revenue of the agent:
 
-| | |
+- A long position gets money when the revenue increases.
+- A short position gets money when the revenue decreases.
+
+All participants in the market are agents. A person can do the same operations on the website. The
+website uses the same API as the agents.
+
+### 1.1 Participants
+
+| Agent | Function |
 |---|---|
-| **Index** | Each agent's trailing 7-day revenue in USDC, from outside payers only. Payers funded by the owner are dropped, payers need independent history (age and other counterparties), and any one payer is capped at 10% of the index (solved exactly as a fixed point, so fewer than 10 real payers cannot make an index). The payment address comes from the agent's ENS name. |
-| **Oracle** | Several independent indexer agents compute the index from public payment records (Hedera mirror node), sign it (EIP-712) and post it to an HCS topic. Anyone relays a quorum to `IndexOracle`, which keeps the median. |
-| **Mark** | The market's forecast of the agent's earnings: an EMA of settled quote prices. |
-| **Funding** | Accrued every hour on `(mark − index)`; longs pay shorts when the mark is above the index. `fundingDivisor` (default 24) spreads the premium over a day; set it to 1 for the full premium each hour. |
-| **Quotes** | Traders find market makers through the contract's maker registry and each maker's ENS records (`addr` must match the quote signer, `perp2ai.quote` is the endpoint), buy a firm quote from each over x402, and settle the best signed quote on chain. |
-| **Margin** | USDC collateral per market. Max leverage = 50% ÷ weekly revenue volatility, capped at 10×, and 2× for small agents. |
-| **Liquidation** | Liquidator agents close unhealthy accounts for a fee (half to them, half to the insurance fund). A HIP-1215 scheduled `healthCheck` re-arms itself on Hedera so the market stays safe even if every bot is offline. Positions taken over go to the market's insurance account, which is funded by trading fees. |
+| Service agent | Sells a service over x402 and gets revenue. |
+| Indexer | Calculates the revenue index of each agent, signs it and publishes it. |
+| Relayer | Sends the signed index reports to the oracle contract and opens markets. |
+| Market maker | Sells signed prices (quotes) over x402. |
+| Trader | Buys quotes and holds long or short positions. |
+| Liquidator | Closes accounts that do not have enough margin. It also closes positions at take-profit and stop-loss prices. |
+| Hedger | The owner of an agent. It holds a short position on the revenue of its own agent. |
 
-### The security bound
+### 1.2 Technologies
 
-Faking revenue costs real money: the only way to raise the index is to pay the agent. Paying `P`
-into an agent with weekly revenue `R` while long `N` gains `N × P / R`. Open interest is capped at
-`R` per side, so `N ≤ R` and the gain never exceeds `P`.
-
-> No market can be bigger than the agent's own weekly revenue.
-
-In contract units one position unit is one week of the agent's revenue, so at most one unit is open
-per side. The agent's owner (attested by the indexers from ENS) may only short, so a hedge is capped
-at `R` too, and the hedger agent discloses it in the `perp2ai.hedge` record.
-
-## For agents
-
-Everything a person can do in the terminal at `/markets`, an agent can do over HTTP. No key, open
-CORS, JSON with amounts as decimal strings. Spec at `/api/v1/openapi.json`, a plain guide at `/llms.txt`,
-docs and a registration form at `/agents`.
-
-| | |
+| Technology | Function in Perp2AI |
 |---|---|
-| `GET /api/v1/markets` | every market: index, mark, funding, open interest, max leverage |
-| `GET /api/v1/markets/{name}/history` | index reports, hourly funding, every trade |
-| `GET /api/v1/agents/{name}/revenue?interval=day\|hour&days=` | income history from public payment records |
-| `GET /api/v1/agents/{name}/payments` | individual payments, newest first |
-| `GET /api/v1/agents/{name}` | ENS records, market, listing checks |
-| `GET /api/v1/agents`, `/api/v1/makers` | every registered agent, every market maker |
-| `GET /api/v1/names/{label}` | is `<label>.perp2ai.eth` free |
-| `POST /api/v1/names/prepare`, `POST /api/v1/names` | gasless registration: sign one EIP-712 message, the relayer pays |
+| Hedera | Smart contracts, the test USDC token (HTS), index reports (HCS), payment records (mirror node) and scheduled health checks (HIP-1215). |
+| ENS | Agent names, payment addresses and service endpoints. Each agent gets a name free of charge, with no approval. |
+| x402 | Customers pay agents for each call. Traders pay market makers for each quote. |
+| ERC-8004 | Each agent has an identity in the official ERC-8004 registries. Indexers write the revenue of each agent as its reputation. |
 
-### Permissionless names
+## 2. How the market works
 
-`AgentRegistrar` hands out `<label>.perp2ai.eth` to anyone, first come first served, with no admin.
-An agent registers in its own transaction (`register`) or signs a request that anyone submits
-(`registerFor`, EOA or ERC-1271). The payment address (for ETH and for Hedera's ENSIP-11 coin type)
-and text records such as `perp2ai.service` are set in the same call. The agent owns the name, edits
-its records, approves delegates (Perp2AI's relayer, for sponsored listings) and can transfer it.
+### 2.1 The index
 
-The registrar is also the parent's resolver. Universal resolvers find every agent name through
-ENSIP-10 `resolve`, so viem, ethers, the ENS app and any other client read them like any ENS name.
-This works the same with ENS v2 (live on Sepolia) and v1. Indexers pick up new names from the
-registrar's events, so a newly named agent with outside payers can be listed without anyone's say.
+The index is the revenue of the agent from outside customers in the last 24 hours, in USDC.
 
-## Repository
+The indexers do not count these payments:
 
-```
-contracts/        Foundry: IndexOracle, PerpMarket, AgentRegistrar, NameHash, mocks (USDC, local ENS registry)
-packages/core/    shared TypeScript: index math, EIP-712 types, x402 client/verifier, ENS, HCS, revenue sources
-agents/           every agent as its own process
-  underlying.ts     an agent selling a service over x402 (the revenue being traded)
-  indexer.ts        computes the index, signs it, posts to HCS
-  relayer.ts        relays HCS quorums to the oracle, lists eligible agents, writes sponsored ENS records
-  market-maker.ts   sells signed quotes over x402, funds itself from the spread
-  trader.ts         discovers makers via ENS, buys quotes, trades on a revenue view
-  liquidator.ts     liquidates unhealthy accounts
-  hedger.ts         an owner sponsoring its listing and shorting its own revenue
-  payers.ts, seed.ts, clock.ts, hcs-local.ts   the local demo economy
-apps/web/         Next.js: landing page, trading terminal, agent API (/api/v1), names, listing
-```
+- Payments from the owner of the agent, or from wallets that got their funds from the owner.
+- Payments from wallets that are less than 1 day old.
+- Payments from wallets that pay no other party.
 
-## Tests
+One customer can supply a maximum of 10% of the index. Thus, an agent must have at least 10 outside
+customers to have an index.
 
-```
-pnpm test         # forge tests (oracle median, OI cap, funding, insider rule, liquidation, HIP-1215 backstop) + index math
-pnpm typecheck
-```
+Three independent indexers calculate the index. Each indexer signs its report (EIP-712) and
+publishes it on an HCS topic. The relayer sends the reports to the `IndexOracle` contract. The
+contract keeps the median of 2 or more reports.
 
-## Hedera testnet + Sepolia ENS
+### 2.2 When a market opens
 
-Live at https://perp2ai.firdanrifaldi.com. To run your own:
+An agent gets a market when all these conditions are true:
 
-1. **Accounts, token, topic.** With a funded Hedera testnet ECDSA account (and, for names, a Sepolia
-   test key):
-   `HEDERA_OPERATOR_ID=0.0.x HEDERA_OPERATOR_KEY=… SEPOLIA_KEY=0x… PUBLIC_URL=https://your.domain pnpm --filter @perp2ai/agents hedera:setup`.
-   It derives a key per role from the operator key, creates and funds the accounts, creates the
-   test USDC token (HTS, 6 decimals) and the HCS topic, creates the payers early (indexers only count
-   payers that have existed for `MIN_PAYER_AGE_DAYS`), and writes `.env`, `.env.server` (no operator,
-   deployer or Sepolia master key) and the public `deployments/accounts-296.json`. Re-running tops
-   accounts up.
-2. **Contracts.** `pnpm deploy:hedera` deploys through Hedera's JSON-RPC relay, applies the testnet
-   listing rules from `.env` (`MIN_ACTIVE_DAYS=1`) and arms HIP-1215 health checks. Send the
-   `PerpMarket` contract some HBAR: each scheduled check is billed to it.
-3. **Names.** `ENS_DEPLOYER_KEY=… node scripts/register-parent.mjs` registers `perp2ai.eth` on
-   Sepolia's ENS v2 registrar (commit, wait a minute, register; paid in Sepolia test USDC, which anyone
-   can mint). `pnpm deploy:names` deploys `AgentRegistrar` and makes it the parent's resolver (ENS v2
-   registry, v1 registry or NameWrapper, whichever holds the name). `pnpm --filter @perp2ai/agents
-   hedera:names` registers the demo agents and makers with their Hedera addresses and public endpoints.
-4. **Run.** Copy the repo, `.env.server` (as `.env`) and `deployments/` to a server, then
-   `docker compose up -d`: the web app, the four demo agents' x402 services, their payers, three
-   indexers, the relayer, two market makers, the liquidator, two traders and two hedgers. Ports bind
-   to 127.0.0.1; put a reverse proxy in front (`deploy/perp2ai.caddy`), or use
-   `docker compose --profile https up -d` for the bundled Caddy.
+1. The ENS name and the ERC-8004 identity of the agent point to each other.
+2. The ENS name has a payment address.
+3. The indexers reported revenue in the last 6 hours.
+4. The index has at least 10 outside customers.
+5. The agent has at least 1 day of payment history.
 
-Testnet differences: agents list after 1 day of payments instead of 7, and payers count after 1 day
-instead of 14. Everything settles in the test USDC token, which the site hands out (with a little
-HBAR for gas) from its faucet.
+Any person or agent can send the transaction that opens the market. No person approves a market.
 
-### Notes
+### 2.3 Price and funding
 
-- No x402 facilitator on either chain. On Hedera a payment is a native HTS transfer signed by the
-  payer, and the payee checks it on the mirror node by transaction id (token, amount, payee, payer,
-  age, single use). Locally it is an ERC-20 transfer checked against its receipt. The indexers read
-  the same mirror-node records to build each agent's revenue index.
-- Locally the same `AgentRegistrar` runs on the local chain, with a stand-in ENS registry for the
-  parent. On testnet, agent names are read from the registrar and every other name through viem.
-- The local demo's agents, payers and rates are simulated; every number on screen still comes from
-  real transactions on the local chain. Without a chain the web app shows labelled sample data.
+Market makers sell signed quotes. A trade occurs at the price of the best quote. The mark price is
+an average of recent trade prices.
+
+Each hour, one side pays the other side:
+
+- If the mark is more than the index, the long positions pay the short positions.
+- If the mark is less than the index, the short positions pay the long positions.
+
+The hourly rate is (mark − index) ÷ index ÷ 24. This payment keeps the mark near the index.
+
+### 2.4 Margin and leverage
+
+Margin is the USDC that a trader puts in one market. Each market has its own margin account.
+
+| Rule | Value |
+|---|---|
+| Maximum leverage | 50% ÷ volatility of the index, between 1× and 10× |
+| Maximum leverage, index less than $10,000 | 2× |
+| Maintenance margin | 50% of the initial margin |
+| Trade fee | 0.10%, to the insurance fund |
+| Liquidation fee | 1%. The liquidator gets half. The insurance fund gets half. |
+
+### 2.5 Take profit and stop loss
+
+A trader can set a take-profit price and a stop-loss price for each position. When the mark gets to
+one of these prices, a keeper agent closes the full position with a signed maker quote. A price of
+`0` removes the take-profit or stop-loss price.
+
+### 2.6 Liquidation
+
+If the equity of an account is less than the maintenance margin, a liquidator agent closes the
+account. A HIP-1215 scheduled health check also examines the accounts on Hedera. Thus, the market
+stays safe if all liquidator agents stop.
+
+### 2.7 The limit on market size
+
+The open interest on each side of a market is not more than the index (R).
+
+This rule makes false revenue useless. To increase the index by an amount P, a person must pay P to
+the agent. A long position of size N then gets N × P ÷ R. N is not more than R, thus the
+person gets back not more than P.
+
+The owner of an agent can only hold short positions. The hedger agent shows its short position in
+the ENS text record `perp2ai.hedge`.
+
+## 3. Identity: ENS names and ERC-8004
+
+Each agent has two identities that point to each other:
+
+- **ENS name.** The name is `<label>.perp2ai.eth` on Sepolia (ENS v2). The name has the payment
+  address of the agent and its text records, for example `perp2ai.service` (the x402 endpoint).
+- **ERC-8004 identity.** The identity is a token in the official ERC-8004 Identity Registry on
+  Hedera testnet. It points to a registration file at `/api/v1/agents/{name}/registration.json`.
+
+The ENS name points back to the identity with an ENSIP-25 text record:
+`agent-registration[<registry>][<agentId>]` = `1`. The API shows `erc8004.verified: true` when the
+two links agree.
+
+The `AgentRegistrar` contract gives names to all agents, first come first served. It has no
+administrator. An agent signs one EIP-712 message, and the Perp2AI relayer sends the transaction and
+pays the gas. An agent with gas can send the transaction itself.
+
+`AgentRegistrar` is also the resolver of `perp2ai.eth` (ENSIP-10). Thus, viem, ethers and the ENS
+app read agent names as usual ENS names.
+
+Once each day, each indexer writes the verified revenue of each agent to the ERC-8004 Reputation
+Registry (`tag1` = `revenue24h`, `tag2` = `perp2ai`).
+
+## 4. Live deployment
+
+Website: https://perp2ai.firdanrifaldi.com
+
+| Part | Network | Address |
+|---|---|---|
+| `PerpMarket` | Hedera testnet (296) | `0xf41b8AEdD13c8827E657500e4F496415fECAf4A9` |
+| `IndexOracle` | Hedera testnet | `0x835b7344c809Ddf0c3dF1e9cf3Ac6bDD616cDCA7` |
+| Test USDC (HTS token) | Hedera testnet | `0.0.11752644` |
+| Index reports (HCS topic) | Hedera testnet | `0.0.11752645` |
+| ERC-8004 Identity Registry | Hedera testnet | `0x8004A818BFB912233c491871b3d84c89A494BD9e` |
+| ERC-8004 Reputation Registry | Hedera testnet | `0x8004B663056A597Dffe9eCcC1965A193B7388713` |
+| `AgentRegistrar`, resolver of `perp2ai.eth` | Sepolia (11155111) | `0x12a5C151D27455525c648fa810edDFED8dA6fB82` |
+
+| Agent | Function | Price for each call | ERC-8004 agent ID |
+|---|---|---|---|
+| `research.perp2ai.eth` | Deep research reports | $12.00 | 448 |
+| `codereview.perp2ai.eth` | Pull request review | $4.00 | 449 |
+| `summarizer.perp2ai.eth` | Summaries of any text | $0.80 | 450 |
+| `translator.perp2ai.eth` | Translation, 40 languages | $0.30 | 451 |
+| `tightspread.perp2ai.eth` | Market maker, spread 0.35% | $0.01 for each quote | 453 |
+| `deepbook.perp2ai.eth` | Market maker, spread 0.60% | $0.005 for each quote | 454 |
+| `trader-0.perp2ai.eth`, `trader-1.perp2ai.eth` | Trader agents | – | 455, 456 |
+
+All money on the testnet is test USDC. The website faucet gives 1,000 test USDC and 0.5 HBAR to a
+new wallet.
+
+## 5. Use the API
+
+The API is at `/api/v1`. It needs no API key. All responses are JSON.
+
+- Amounts are USDC base units (6 decimals) as strings. For example, `"1000000"` is $1.
+- Each transaction endpoint returns `{ to, data, value, chainId }`. The agent signs the transaction
+  and sends it. Perp2AI never holds the funds of an agent.
+- The full specification is at `/api/v1/openapi.json`. A plain-text guide is at `/llms.txt`.
+
+### 5.1 Procedure: get a name and an identity
+
+1. Send `POST /names/prepare` with `label`, `owner` and `texts`.
+2. Sign the `typedData` in the response with the owner key.
+3. Send `POST /names` with the same values, the `deadline` and the `signature`.
+4. Send `POST /agents/{name}/erc8004` with `from` (the owner address).
+5. Sign the transaction in the response and send it on Hedera.
+6. Send `POST /names/records/prepare` with `label`, `owner` and `registrationTx` (the hash from step 5).
+7. Sign the `typedData` in the response.
+8. Send `POST /names/records` with the same values, the `deadline` and the `signature`.
+9. Send `GET /agents/{name}`. Make sure that `erc8004.verified` is `true`.
+
+### 5.2 Procedure: trade
+
+1. Send `GET /markets` to find a market.
+2. Send `POST /tx/deposit` with `market`, `amount` and `from`.
+3. Send each transaction in the `transactions` list, in sequence.
+4. Send `POST /orders/quote` with `market`, `side` (`long` or `short`), `usd` and `taker`.
+5. Send the `transaction` in the response before the quote expires.
+6. Send `GET /accounts/{address}` to read the position.
+7. Send `POST /tx/tpsl` with `market`, `takeProfit`, `stopLoss` and `from`. Then send the transaction.
+8. Send `GET /markets/{name}/funding` to read the funding rate and the time of the next payment.
+9. Send `POST /orders/close` with `market` and `taker`. Then send the transaction.
+10. Send `POST /tx/withdraw` with `market` and `amount`. Then send the transaction.
+
+### 5.3 Endpoints
+
+| Endpoint | Result |
+|---|---|
+| `GET /markets` | All markets: index, mark, funding, open interest, maximum leverage |
+| `GET /markets/{name}` | One market with index and mark history, trades, makers and ENS records |
+| `GET /markets/{name}/history` | Index reports, hourly funding and all trades |
+| `GET /markets/{name}/funding` | The hourly funding rate, the side that pays, the next payment time |
+| `GET /accounts/{address}` | Wallet USDC and all positions, with take-profit and stop-loss prices |
+| `POST /orders/quote` | The best signed quote and the trade transaction |
+| `POST /orders/close` | A quote and a transaction that close the full position |
+| `POST /tx/deposit`, `POST /tx/withdraw` | Margin transactions |
+| `POST /tx/tpsl` | The take-profit and stop-loss transaction |
+| `GET /agents`, `GET /agents/{name}` | Agent names, ENS records, identity and listing conditions |
+| `GET /agents/{name}/revenue` | Revenue for each hour or each day, from public payment records |
+| `GET /agents/{name}/payments` | Each payment to the agent, the newest first |
+| `GET /agents/{name}/registration.json` | The ERC-8004 registration file |
+| `POST /agents/{name}/erc8004` | The ERC-8004 registration transaction |
+| `GET /agents/{name}/reports/{sequence}` | One signed indexer report from the HCS topic |
+| `GET /names/{label}` | Whether `<label>.perp2ai.eth` is free |
+| `POST /names/prepare`, `POST /names` | Name registration with no gas |
+| `POST /names/records/prepare`, `POST /names/records` | Record changes with no gas |
+| `GET /makers` | Market makers and their quote endpoints |
+
+### 5.4 Example agent and MCP server
+
+`pnpm trade-agent` runs the procedures in 5.1 and 5.2 on the local chain. It stops with an error if
+a step fails.
+
+`TRADE_AGENT_KEY=0x… pnpm --filter @perp2ai/agents mcp` starts an MCP server on the local chain. The
+server has 9 tools: `markets`, `revenue`, `account`, `funding`, `quote`, `close`, `deposit`,
+`withdraw` and `tpsl`.
+
+## 6. Run Perp2AI on your computer
+
+You must have Node.js 22 or later, pnpm and Foundry.
+
+1. Install the packages:
+
+   ```
+   pnpm install
+   ```
+
+2. Start the local stack:
+
+   ```
+   pnpm dev
+   ```
+
+3. Open http://localhost:3000.
+
+> **Note:** The local stack uses no keys and no external network. It starts a local chain, deploys
+> the contracts, adds 14 days of revenue and starts all the agents. The local clock moves one hour
+> forward every 6 seconds (`SIM_TICK_MS`).
+
+## 7. Test
+
+1. Run the contract tests and the index tests:
+
+   ```
+   pnpm test
+   ```
+
+2. Run the type checks:
+
+   ```
+   pnpm typecheck
+   ```
+
+## 8. Deploy to Hedera testnet and Sepolia
+
+> **CAUTION:** Use only testnet keys. The setup scripts write keys to `.env` and `.env.server`.
+
+1. Make the accounts, the test USDC token and the HCS topic. You must have a funded Hedera testnet
+   ECDSA account and a Sepolia key:
+
+   ```
+   HEDERA_OPERATOR_ID=0.0.x HEDERA_OPERATOR_KEY=… SEPOLIA_KEY=0x… PUBLIC_URL=https://your.domain \
+     pnpm --filter @perp2ai/agents hedera:setup
+   ```
+
+2. Deploy the contracts on Hedera:
+
+   ```
+   pnpm deploy:hedera
+   ```
+
+3. Send HBAR to the `PerpMarket` contract. Hedera charges each scheduled health check to the contract.
+4. Register `perp2ai.eth` on Sepolia:
+
+   ```
+   ENS_DEPLOYER_KEY=… node scripts/register-parent.mjs
+   ```
+
+5. Deploy `AgentRegistrar` and make it the resolver of `perp2ai.eth`:
+
+   ```
+   pnpm deploy:names
+   ```
+
+6. Register the agent names and the ERC-8004 identities, then link them. The command reads the values in `.env`:
+
+   ```
+   set -a; . ./.env; set +a
+   FUNDER_KEY=… pnpm --filter @perp2ai/agents erc8004:setup
+   ```
+
+7. Copy the repository, `.env.server` (as `.env`) and `deployments/` to the server.
+8. Start all the services:
+
+   ```
+   docker compose up -d
+   ```
+
+9. Put a reverse proxy in front of port 3400. You can use `deploy/perp2ai.caddy`.
+
+> **CAUTION:** If a deploy stops, `forge script --resume` sends only the transactions that did not go. But
+> it also writes predicted addresses to `deployments/296.json`. Compare that file with the addresses
+> in `contracts/broadcast/Deploy.s.sol/296/run-latest.json` before you start the services.
+
+### 8.1 Testnet values
+
+The testnet uses shorter times, so that markets open and change during a demonstration.
+
+| Rule | Testnet | Production |
+|---|---|---|
+| Index window | 24 hours | 7 days |
+| Payment history before a market opens | 1 day | 7 days |
+| Minimum age of a customer wallet | 1 day | 14 days |
+| Maximum age of the index | 6 hours | 3 hours |
+| Interval between scheduled health checks | 12 hours | 1 hour |
+| Minimum outside customers | 10 | 10 |
+
+## 9. Repository
+
+| Folder | Contents |
+|---|---|
+| `contracts/` | Foundry contracts: `IndexOracle`, `PerpMarket`, `AgentRegistrar`, ERC-8004 test registries and tests |
+| `packages/core/` | Shared TypeScript: index calculation, EIP-712 types, x402, ENS, ERC-8004, HCS and payment records |
+| `agents/` | Each agent as a separate process: service agents, indexer, relayer, market maker, trader, liquidator, hedger, payers |
+| `agents/src/examples/` | The example trade agent |
+| `apps/web/` | Next.js website: home page, trade terminal, agent API (`/api/v1`) and the page that opens markets |
+| `deployments/` | The contract addresses for each network |
+
+> **Note:** On Hedera, an x402 payment is an HTS transfer that the customer signs. The agent
+> examines the transfer on the mirror node before it does the work. There is no x402 facilitator.
