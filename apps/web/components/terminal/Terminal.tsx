@@ -67,11 +67,15 @@ function Stat({ name, tip, tone, children }: { name: string; tip?: string; tone?
 
 /** Time until the next hourly funding payment. Ticks on its own so the page doesn't re-render every second. */
 function Countdown() {
-  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  // starts empty so the server and the browser render the same thing
+  const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
-    const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    const tick = () => setNow(Math.floor(Date.now() / 1000));
+    tick();
+    const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, []);
+  if (now === null) return <>–</>;
   const left = 3600 - (now % 3600);
   return <>{`${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`}</>;
 }

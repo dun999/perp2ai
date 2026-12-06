@@ -609,6 +609,7 @@
 /* order box */
 .ob {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 .obIntro {
@@ -637,6 +638,18 @@
   font: 600 14px var(--mono);
   font-variant-numeric: tabular-nums;
 }
+.obHint {
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ticket :global(.btn).onGrey {
+  background: var(--panel);
+  color: var(--ink);
+}
+.ticket :global(.btn).onGrey:hover {
+  background: var(--panel-3);
+}
 .obLabel {
   margin-bottom: -6px;
   color: var(--ink-3);
@@ -645,6 +658,7 @@
 .obInput {
   display: flex;
   align-items: center;
+  min-width: 0;
   height: 40px;
   border-radius: 4px;
   background: var(--panel-2);
@@ -658,6 +672,7 @@
 }
 .obInput input {
   flex: 1;
+  width: 100%;
   min-width: 0;
   height: 100%;
   padding: 0 12px;
@@ -673,7 +688,7 @@
 }
 .obPair {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
 }
 .obLinks {
@@ -696,7 +711,7 @@
 }
 .chips {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 .chips button {

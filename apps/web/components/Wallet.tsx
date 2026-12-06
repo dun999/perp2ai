@@ -134,9 +134,43 @@ export function useWallet() {
   return v;
 }
 
-/** Turns contract revert data into a readable sentence. */
+const PLAIN: Record<string, string> = {
+  InsufficientMargin: 'Not enough margin for this size. Add margin or trade smaller.',
+  NegativeCollateral: 'Your margin in this market is below zero. Add margin first.',
+  QuoteExpired: 'The price expired. Get a new price.',
+  NonceUsed: 'That price was already used. Get a new price.',
+  PriceOutOfBand: 'The price moved too far from revenue. Get a new price.',
+  OpenInterestCap: 'This market is full right now. Try a smaller size.',
+  InsiderMustBeShort: "The agent's owner can only go short on their own agent.",
+  StaleIndex: 'Revenue has not been reported recently, so trading is paused. Try again shortly.',
+  NotListed: 'This agent has no market yet.',
+  FullCloseRequired: 'Take profit and stop loss close the whole position.',
+  TriggerNotHit: 'The take profit or stop loss price has not been reached.',
+  ERC20InsufficientBalance: 'Not enough USDC in your wallet.',
+  ERC20InsufficientAllowance: 'USDC spending was not approved. Try again.',
+};
+const SELECTORS: Record<string, string> = {
+  '0x23bc1f9e': 'InsufficientMargin',
+  '0x323636f5': 'NegativeCollateral',
+  '0x8727a7f9': 'QuoteExpired',
+  '0x1f6d5aef': 'NonceUsed',
+  '0xa5f44447': 'PriceOutOfBand',
+  '0xbea65360': 'OpenInterestCap',
+  '0x91eab212': 'InsiderMustBeShort',
+  '0xed4f37df': 'StaleIndex',
+  '0x665c1c57': 'NotListed',
+  '0x3cb4e2f8': 'FullCloseRequired',
+  '0xc9c9c9b6': 'TriggerNotHit',
+  '0xe450d38c': 'ERC20InsufficientBalance',
+  '0xfb8f41b2': 'ERC20InsufficientAllowance',
+};
+
+/** Turns contract revert data into a sentence a person can act on. */
 export function errText(e: unknown): string {
   const m = (e as { shortMessage?: string; message?: string })?.shortMessage ?? (e as Error)?.message ?? String(e);
-  const named = m.match(/reverted with the following reason:\s*(.+)|Error: (\w+)\(/);
-  return (named?.[1] ?? named?.[2] ?? m).split('\n')[0];
+  if (/user rejected|denied transaction/i.test(m)) return 'You cancelled in your wallet.';
+  const sel = m.match(/custom error (0x[0-9a-f]{8})/i)?.[1]?.toLowerCase();
+  const named = sel ? SELECTORS[sel] : m.match(/Error: (\w+)\(|reverted with the following reason:\s*(\w+)/)?.slice(1).find(Boolean);
+  if (named && PLAIN[named]) return PLAIN[named];
+  return m.split('\n')[0];
 }

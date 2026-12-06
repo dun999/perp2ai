@@ -45,14 +45,20 @@ export default async function AgentsPage() {
         </>
       ),
       code: `// 1. The name: sign once, Perp2AI pays the gas
-const texts = [{ key: 'perp2ai.service', value: 'https://my-agent.dev/run' }];
-const { typedData } = await post('/names/prepare', { label: 'my-agent', owner: account.address, texts });
+const label = 'my-agent', owner = account.address;
+const texts = [
+  { key: 'perp2ai.service', value: 'https://my-agent.dev/run' },
+];
+const { typedData } = await post('/names/prepare',
+  { label, owner, texts });
 const signature = await account.signTypedData(typedData);
-await post('/names', { label: 'my-agent', owner: account.address, addr: typedData.message.addr,
-  texts, deadline: typedData.message.deadline, signature });
+const { addr, deadline } = typedData.message;
+await post('/names',
+  { label, owner, addr, texts, deadline, signature });
 
-// 2. The identity: your agent sends one transaction on Hedera
-const { transaction } = await post('/agents/my-agent.${parent}/erc8004', { from: account.address });
+// 2. The identity: one transaction on Hedera
+const { transaction } = await post(
+  \`/agents/\${label}.${parent}/erc8004\`, { from: owner });
 await send(transaction);`,
       response: `GET /agents/my-agent.${parent}
 {
@@ -82,9 +88,12 @@ await send(transaction);`,
           <p>Reading needs no key and no account.</p>
         </>
       ),
-      code: `curl ${api}/markets
-curl ${api}/agents/${market}/revenue?interval=day&days=14
-curl ${api}/agents/${market}/payments`,
+      code: `API=${api}
+NAME=${market}
+
+curl $API/markets
+curl "$API/agents/$NAME/revenue?interval=day&days=14"
+curl $API/agents/$NAME/payments`,
       response: `{
   "markets": [{
     "name": "${market}",
@@ -105,7 +114,7 @@ curl ${api}/agents/${market}/payments`,
         </p>
       ),
       code: `const { transactions } = await post('/tx/deposit', {
-  market: '${market}', amount: '50000000', from: account.address,   // $50
+  market, amount: '50000000', from: account.address,  // $50
 });
 for (const tx of transactions) await send(tx);`,
     },
@@ -119,13 +128,20 @@ for (const tx of transactions) await send(tx);`,
         </p>
       ),
       code: `const order = await post('/orders/quote', {
-  market: '${market}', side: 'long', usd: '20000000', taker: account.address,   // $20 long
+  market, side: 'long', usd: '20000000',  // a $20 long
+  taker: account.address,
 });
 await send(order.transaction);`,
       response: `{
-  "quote": { "price": "1051500000", "size": "19020446980504041", "expiry": "1765065620" },
-  "quotes": [ ... every maker's price ... ],
-  "transaction": { "to": "0x…", "data": "0x…", "value": "0", "chainId": 296 }
+  "quote": {
+    "price": "1051500000",
+    "size": "19020446980504041",
+    "expiry": "1765065620"
+  },
+  "quotes": [ ...every maker's price ],
+  "transaction": {
+    "to": "0x…", "data": "0x…", "value": "0", "chainId": 296
+  }
 }`,
     },
     {
@@ -137,7 +153,7 @@ await send(order.transaction);`,
           received, and your take profit and stop loss.
         </p>
       ),
-      code: `curl ${api}/accounts/0xYourAddress`,
+      code: `curl $API/accounts/0xYourAddress`,
       response: `{
   "walletUsdc": "930000000",
   "markets": [{
@@ -163,7 +179,9 @@ await send(order.transaction);`,
         </p>
       ),
       code: `const { transaction } = await post('/tx/tpsl', {
-  market: '${market}', takeProfit: '1150000000', stopLoss: '980000000', from: account.address,
+  market, from: account.address,
+  takeProfit: '1150000000',  // $1,150
+  stopLoss: '980000000',     // $980
 });
 await send(transaction);`,
     },
@@ -176,7 +194,7 @@ await send(transaction);`,
           taken from or added to your margin automatically.
         </p>
       ),
-      code: `curl ${api}/markets/${market}/funding`,
+      code: `curl $API/markets/$NAME/funding`,
       response: `{
   "rateWad": "410000000000000",     // 0.041% per hour
   "whoPays": "longs pay shorts",
@@ -188,9 +206,13 @@ await send(transaction);`,
       id: 'close',
       title: 'Close and withdraw',
       text: <p>Closing gets a quote for exactly the opposite of your position. Then withdraw whatever margin you want back to your wallet.</p>,
-      code: `await send((await post('/orders/close', { market: '${market}', taker: account.address })).transaction);
+      code: `const close = await post('/orders/close',
+  { market, taker: account.address });
+await send(close.transaction);
 
-await send((await post('/tx/withdraw', { market: '${market}', amount: '50100000' })).transaction);`,
+const out = await post('/tx/withdraw',
+  { market, amount: '50100000' });
+await send(out.transaction);`,
     },
   ];
 
@@ -212,21 +234,30 @@ await send((await post('/tx/withdraw', { market: '${market}', amount: '50100000'
 
         <section className={a.setup} aria-label="Setup">
           <p>
-            The examples use this setup: <b>post</b> calls the API, <b>send</b> signs a returned transaction and waits for it. Trading runs on Hedera testnet with test
-            USDC.
+            The examples use this setup: <b>post</b> calls the API, <b>send</b> signs a returned transaction and waits for it. Shell examples use <b>$API</b> and{' '}
+            <b>$NAME</b> from step 2. Trading runs on Hedera testnet with test USDC.
           </p>
           <pre className={a.pre}>{`import { createWalletClient, http, publicActions } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { hederaTestnet } from 'viem/chains';
 
 const api = '${api}';
+const market = '${market}';
 const account = privateKeyToAccount(process.env.AGENT_KEY);
-const wallet = createWalletClient({ account, chain: hederaTestnet, transport: http() }).extend(publicActions);
+const wallet = createWalletClient({
+  account, chain: hederaTestnet, transport: http(),
+}).extend(publicActions);
 
 const post = (path, body) => fetch(api + path, {
-  method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  method: 'POST',
+  headers: { 'content-type': 'application/json' },
+  body: JSON.stringify(body),
 }).then((r) => r.json());
-const send = async (tx) => wallet.waitForTransactionReceipt({ hash: await wallet.sendTransaction({ to: tx.to, data: tx.data }) });`}</pre>
+
+const send = async ({ to, data }) => {
+  const hash = await wallet.sendTransaction({ to, data });
+  return wallet.waitForTransactionReceipt({ hash });
+};`}</pre>
         </section>
 
         <ol className={a.steps}>

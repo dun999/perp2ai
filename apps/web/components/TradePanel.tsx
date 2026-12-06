@@ -8,6 +8,8 @@ import { fromBase, post, toBase, type Account, type QuoteResult, type Tx } from 
 import s from './terminal/term.module.css';
 
 const PCTS = [10, 25, 50, 100];
+/** Seconds a price is offered before asking again; makers sign quotes for longer than this. */
+const PRICE_LIFE = 60;
 
 /** The order box. A person trades through the same /api/v1 calls an agent makes, then signs in their wallet. */
 export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; demo: boolean; acct: Account | null; reload: () => void }) {
@@ -20,6 +22,7 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
   const [marginForm, setMarginForm] = useState<'add' | 'withdraw' | null>(null);
   const [amount, setAmount] = useState('');
   const [quote, setQuote] = useState<QuoteResult | null>(null);
+  const [quoteAt, setQuoteAt] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
@@ -28,10 +31,10 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
     const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(id);
   }, []);
-  // a quote is only good until it expires
+  // a price is offered for a short while, then the person asks again
   useEffect(() => {
-    if (quote && now >= Number(quote.quote.expiry)) setQuote(null);
-  }, [quote, now]);
+    if (quote && now - quoteAt >= PRICE_LIFE) setQuote(null);
+  }, [quote, quoteAt, now]);
 
   const pos = acct?.markets.find((p) => p.market === market.name) ?? null;
   const margin = pos ? fromBase(pos.margin) : 0;
@@ -84,7 +87,9 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
     run('quote', async () => {
       if (sizeUsd <= 0) throw new Error('Enter a size');
       if (margin <= 0) throw new Error('Add margin first');
-      setQuote(await post<QuoteResult>('/orders/quote', { market: market.name, side, usd: toBase(size).toString(), taker: w.address }));
+      const q = await post<QuoteResult>('/orders/quote', { market: market.name, side, usd: toBase(size).toString(), taker: w.address });
+      setQuoteAt(Math.floor(Date.now() / 1000));
+      setQuote(q);
     });
 
   const confirm = (q: QuoteResult) =>
@@ -102,11 +107,13 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
       return done;
     });
 
-  const moveMargin = () =>
+  const moveMargin = (mode: 'add' | 'withdraw') =>
     run('margin', async () => {
       const n = toBase(amount);
       if (n <= 0n) throw new Error('Enter an amount');
-      if (marginForm === 'add') {
+      if (mode === 'add' && acct && n > BigInt(acct.walletUsdc)) throw new Error(`Your wallet has ${usd(wallet, 2)} USDC. Get test USDC first, or add less.`);
+      if (mode === 'withdraw' && n > BigInt(pos?.margin ?? '0')) throw new Error(`You can withdraw up to ${usd(margin, 2)}.`);
+      if (mode === 'add') {
         const r = await post<{ transactions: Tx[] }>('/tx/deposit', { market: market.name, amount: n.toString(), from: w.address });
         await sendAll(r.transactions);
       } else {
@@ -115,7 +122,7 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
       }
       setAmount('');
       setMarginForm(null);
-      return `${marginForm === 'add' ? 'Added' : 'Withdrew'} ${usd(Number(n) / 1e6, 2)}.`;
+      return `${mode === 'add' ? 'Added' : 'Withdrew'} ${usd(Number(n) / 1e6, 2)}.`;
     });
 
   const faucet = () =>
@@ -127,7 +134,7 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
     });
 
   const showMarginForm = marginForm ?? (acct && margin <= 0 ? 'add' : null);
-  const left = quote ? Number(quote.quote.expiry) - now : 0;
+  const left = quote ? PRICE_LIFE - (now - quoteAt) : 0;
 
   return (
     <div className={s.ob}>
@@ -153,17 +160,17 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
         </div>
         {showMarginForm ? (
           <>
-            {margin <= 0 && !marginForm && <p className={s.note}>Add margin to start trading. It stays yours and you can withdraw it any time.</p>}
+            {margin <= 0 && !marginForm && <p className={s.obHint}>Add margin to start trading. It stays yours and you can withdraw it any time.</p>}
             <div className={s.obInput}>
               <input inputMode="decimal" placeholder="Amount" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} aria-label="Margin amount in USDC" />
               <span>USDC</span>
             </div>
-            <div className={s.obPair}>
-              <button className="btn quiet" disabled={!!busy} onClick={moveMargin}>
+            <div className={marginForm ? s.obPair : undefined}>
+              <button className="btn block" disabled={!!busy} onClick={() => moveMargin(showMarginForm)}>
                 {busy === 'margin' ? 'Confirm in wallet…' : showMarginForm === 'add' ? 'Add margin' : 'Withdraw'}
               </button>
               {marginForm && (
-                <button className="btn quiet" disabled={!!busy} onClick={() => setMarginForm(null)}>
+                <button className={`btn ${s.onGrey}`} disabled={!!busy} onClick={() => setMarginForm(null)}>
                   Cancel
                 </button>
               )}
@@ -176,7 +183,7 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
           </div>
         )}
         {w.cfg.faucet && acct && wallet < 100 && (
-          <button className="btn quiet block sm" disabled={!!busy} onClick={faucet}>
+          <button className={`btn block sm ${s.onGrey}`} disabled={!!busy} onClick={faucet}>
             {busy === 'faucet' ? 'Sending…' : 'Get test USDC'}
           </button>
         )}
