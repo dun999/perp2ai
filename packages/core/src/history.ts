@@ -24,24 +24,33 @@ export interface TradePoint {
   tx: Hex;
 }
 
-/** Every index update for a market, one per epoch (hour). */
+/** Use the submission time for both legacy hourly epochs and live epochs. */
 export async function indexHistory(pub: PublicClient, oracle: Address, market: Hex, fromBlock: bigint): Promise<IndexPoint[]> {
   const logs = await pub.getLogs({ address: oracle, event: indexUpdated, args: { market }, fromBlock, toBlock: 'latest' });
-  return logs.map((l) => ({ t: Number(l.args.epoch!) * HOUR, revenue: l.args.revenue!, payers: Number(l.args.payers!) }));
+  const out: IndexPoint[] = [];
+  for (const l of logs) {
+    out.push({ t: await blockTime(pub, l.blockNumber), revenue: l.args.revenue!, payers: Number(l.args.payers!) });
+  }
+  return out;
 }
 
 const blockTimes = new Map<string, number>();
+
+async function blockTime(pub: PublicClient, blockNumber: bigint) {
+  const key = `${pub.chain?.id}:${blockNumber}`;
+  let t = blockTimes.get(key);
+  if (t === undefined) {
+    t = Number((await pub.getBlock({ blockNumber })).timestamp);
+    blockTimes.set(key, t);
+  }
+  return t;
+}
 
 export async function tradeHistory(pub: PublicClient, perp: Address, market: Hex, fromBlock: bigint): Promise<TradePoint[]> {
   const logs = await pub.getLogs({ address: perp, event: tradeEvent, args: { market }, fromBlock, toBlock: 'latest' });
   const out: TradePoint[] = [];
   for (const l of logs) {
-    const key = `${pub.chain?.id}:${l.blockNumber}`;
-    let t = blockTimes.get(key);
-    if (t === undefined) {
-      t = Number((await pub.getBlock({ blockNumber: l.blockNumber })).timestamp);
-      blockTimes.set(key, t);
-    }
+    const t = await blockTime(pub, l.blockNumber);
     out.push({ t, taker: l.args.taker!, maker: l.args.maker!, size: l.args.size!, price: l.args.price!, mark: l.args.mark!, tx: l.transactionHash });
   }
   return out;
@@ -49,7 +58,11 @@ export async function tradeHistory(pub: PublicClient, perp: Address, market: Hex
 
 /** Growth per day of the index over the last `hours`, from a fitted line. */
 export function growthPerDay(points: IndexPoint[], hours = 48): number {
-  const pts = points.slice(-hours);
+  const since = (points.at(-1)?.t ?? 0) - hours * HOUR;
+  // Keep one observation per hour so a burst of payments does not dominate the fit.
+  const hourly = new Map<number, IndexPoint>();
+  for (const p of points) if (p.t > since) hourly.set(Math.floor(p.t / HOUR), p);
+  const pts = [...hourly.values()];
   if (pts.length < 12) return 0;
   const xs = pts.map((p) => p.t / 86_400);
   const ys = pts.map((p) => Number(p.revenue));

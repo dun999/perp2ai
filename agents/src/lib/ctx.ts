@@ -172,6 +172,13 @@ export function argInt(name: string, fallback: number): number {
   return v === undefined ? fallback : Number(v);
 }
 
+/** Shared by report signers and the relayer when it reads old HCS messages. */
+export function indexEpochSeconds() {
+  const seconds = argInt('INDEX_EPOCH_SEC', 60);
+  if (!Number.isSafeInteger(seconds) || seconds <= 0) throw new Error('INDEX_EPOCH_SEC must be a positive integer');
+  return seconds;
+}
+
 /** Seeded PRNG (Park-Miller) so the demo economy is reproducible. */
 export function rng(seed: number) {
   let s = seed % 2147483647 || 1;

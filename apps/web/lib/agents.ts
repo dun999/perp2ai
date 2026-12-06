@@ -230,14 +230,14 @@ export async function eligibility(name: string) {
     { label: 'Payment address on the name', ok: !!addr, detail: addr ? 'set' : 'not set' },
     { label: 'Revenue confirmed by indexers', ok: ix.revenue > 0n && age <= maxAge, detail: ix.revenue > 0n ? `$${(Number(ix.revenue) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} in the last ${INDEX_WINDOW_HOURS} hours` : 'waiting' },
     { label: `${minPayers} outside customers`, ok: ix.payers >= minPayers, detail: `${ix.payers} so far` },
-    { label: `${minDays} day${minDays === 1 ? '' : 's'} of payments`, ok: ix.activeDays >= minDays, detail: `${ix.activeDays} so far` },
+    ...(minDays > 0 ? [{ label: `${minDays} day${minDays === 1 ? '' : 's'} of payments`, ok: ix.activeDays >= minDays, detail: `${ix.activeDays} so far` }] : []),
   ];
   return {
     eligible: checks.every((c) => c.ok),
     checks,
     attestedOwner: ix.owner,
     // the same checks as numbers, for progress bars
-    progress: { payers: ix.payers, minPayers, days: ix.activeDays, minDays, reported: ix.revenue > 0n && age <= maxAge },
+    progress: { payers: ix.payers, minPayers, days: ix.activeDays, minDays, payerAgeDays: Number(process.env.MIN_PAYER_AGE_DAYS ?? 14), reported: ix.revenue > 0n && age <= maxAge },
   };
 }
 

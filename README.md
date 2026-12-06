@@ -50,15 +50,24 @@ The index is the revenue of the agent from outside customers in the last 24 hour
 The indexers do not count these payments:
 
 - Payments from the owner of the agent, or from wallets that got their funds from the owner.
-- Payments from wallets that are less than 1 day old.
+- Payments from wallets below the minimum age. The testnet has no minimum age.
 - Payments from wallets that pay no other party.
 
 One customer can supply a maximum of 10% of the index. Thus, an agent must have at least 10 outside
 customers to have an index.
 
-Three independent indexers calculate the index. Each indexer signs its report (EIP-712) and
-publishes it on an HCS topic. The relayer sends the reports to the `IndexOracle` contract. The
-contract keeps the median of 2 or more reports.
+Three independent indexers check for payments every 5 seconds on Hedera. Each indexer reports
+within a minute of a payment. Each indexer signs its report (EIP-712) and sends it to an HCS topic.
+All indexers use the same one-minute periods. Each indexer also sends a report every 60 minutes.
+This hourly report removes the payments that are older than 24 hours.
+
+The relayer sends a new result to `IndexOracle` as soon as it has at least two signatures for the
+same market and period. The contract takes the median. The relayer waits at least 60 seconds
+between updates to each market. It skips a result if the values stay the same. When the index is
+half as old as the maximum age, the relayer sends the result again, so a quiet market stays open.
+
+Each update to `IndexOracle` costs approximately 0.18 HBAR. When the relayer has less than
+3 HBAR, it sends only these refresh updates.
 
 ### 2.2 When a market opens
 
@@ -66,11 +75,11 @@ An agent gets a market when all these conditions are true:
 
 1. The ENS name and the ERC-8004 identity of the agent point to each other.
 2. The ENS name has a payment address.
-3. The indexers reported revenue in the last 6 hours.
+3. The oracle received a non-zero revenue index in the last 6 hours.
 4. The index has at least 10 outside customers.
-5. The agent has at least 1 day of payment history.
 
-Any person or agent can send the transaction that opens the market. No person approves a market.
+The relayer opens the market as soon as the agent meets these conditions. Any person or agent can
+also open it. No person approves a market.
 
 ### 2.3 Price and funding
 
@@ -330,8 +339,8 @@ The testnet uses shorter times, so that markets open and change during a demonst
 | Rule | Testnet | Production |
 |---|---|---|
 | Index window | 24 hours | 7 days |
-| Payment history before a market opens | 1 day | 7 days |
-| Minimum age of a customer wallet | 1 day | 14 days |
+| Payment history before a market opens | 0 days | 7 days |
+| Minimum age of a customer wallet | 0 days | 14 days |
 | Maximum age of the index | 6 hours | 3 hours |
 | Interval between scheduled health checks | 12 hours | 1 hour |
 | Minimum outside customers | 10 | 10 |

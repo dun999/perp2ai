@@ -27,9 +27,13 @@ function usePoll<T>(url: string | null, ms: number, seed?: { url: string; data: 
   useEffect(() => {
     if (!url) return;
     let live = true;
+    let pending = false;
+    const controller = new AbortController();
     const load = async () => {
+      if (document.hidden || pending) return;
+      pending = true;
       try {
-        const r = await fetch(url, { cache: 'no-store' });
+        const r = await fetch(url, { cache: 'no-store', signal: controller.signal });
         const body = await r.json();
         if (!live) return;
         if (r.ok) {
@@ -38,12 +42,17 @@ function usePoll<T>(url: string | null, ms: number, seed?: { url: string; data: 
         } else setError({ url, msg: body.error ?? r.statusText });
       } catch {
         if (live) setError({ url, msg: 'Cannot reach the server' });
+      } finally {
+        pending = false;
       }
     };
     load();
     const id = setInterval(load, ms);
+    document.addEventListener('visibilitychange', load);
     return () => {
       live = false;
+      controller.abort();
+      document.removeEventListener('visibilitychange', load);
       clearInterval(id);
     };
   }, [url, ms]);
@@ -83,7 +92,7 @@ function Countdown() {
 type Tab = 'positions' | 'trades' | 'funding' | 'payments' | 'agent';
 
 export function Terminal({ initial, initialDetail, initialName }: { initial: MarketsPayload; initialDetail: DetailPayload | null; initialName?: string }) {
-  const list = usePoll<MarketsPayload>('/api/markets', 4000, { url: '/api/markets', data: initial });
+  const list = usePoll<MarketsPayload>('/api/markets', 5000, { url: '/api/markets', data: initial });
   const data = list.data ?? initial;
   const markets = useMemo(() => [...data.markets].sort(byIndex), [data.markets]);
   const demo = data.demo;
@@ -105,15 +114,15 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   );
   const agents = usePoll<{ agents: AgentRow[] }>(demo ? null : '/api/v1/agents', 30_000);
   const makerList = usePoll<{ makers: MakerDTO[] }>(demo ? null : '/api/v1/makers', 60_000);
-  const week = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=hour&days=1` : null, 20_000);
-  const chartRev = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=${interval}&days=${interval === 'hour' ? 2 : 14}` : null, 20_000);
-  const profile = usePoll<AgentProfile>(!demo && selected ? `/api/v1/agents/${selected}` : null, 30_000);
+  const week = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=hour&days=1` : null, 5000);
+  const chartRev = usePoll<RevenueDTO>(agentView ? `/api/v1/agents/${selected}/revenue?interval=${interval}&days=${interval === 'hour' ? 2 : 14}` : null, 5000);
+  const profile = usePoll<AgentProfile>(!demo && selected ? `/api/v1/agents/${selected}` : null, 5000);
   const shownTab: Tab = !isMarket && (tab === 'trades' || tab === 'funding') ? 'positions' : tab;
   const w = useWallet();
   const { acct, reload } = useAccount(demo ? null : w.address);
   const openCount = acct?.markets.filter((p) => p.side !== 'flat').length ?? 0;
   const funding = usePoll<Funding>(isMarket && !demo && shownTab === 'funding' ? `/api/v1/markets/${selected}/funding` : null, 30_000);
-  const pay = usePoll<PaymentsDTO>(!demo && selected && shownTab === 'payments' ? `/api/v1/agents/${selected}/payments?days=7&limit=80` : null, 10_000);
+  const pay = usePoll<PaymentsDTO>(!demo && selected && shownTab === 'payments' ? `/api/v1/agents/${selected}/payments?days=7&limit=80` : null, 5000);
 
   const m = isMarket ? (markets.find((x) => x.name === selected) ?? detail.data?.market ?? null) : null;
   const d = isMarket ? detail.data : null;
@@ -165,6 +174,9 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   }, []);
 
   const prog = profile.data?.listing?.progress;
+  const walletAgeHint = prog && prog.payerAgeDays > 0
+    ? ` A new wallet counts once it is ${prog.payerAgeDays} day${prog.payerAgeDays === 1 ? '' : 's'} old.`
+    : '';
   const positionsTab: [Tab, string] = ['positions', openCount ? `Positions (${openCount})` : 'Positions'];
   const tabs: [Tab, string][] = isMarket
     ? [positionsTab, ['trades', 'Trades'], ['funding', 'Funding'], ['payments', 'Payments'], ['agent', 'Agent']]
@@ -292,7 +304,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
               </p>
               <div className={s.meter}>
                 <div>
-                  <span className={s.tip} data-tip="Wallets that paid this agent and are at least a day old. New wallets are left out so an owner can't fake demand.">
+                  <span className={s.tip} data-tip={`Wallets that paid this agent in the last 24 hours. The owner's own wallets are left out.${walletAgeHint}`}>
                     Verified customers
                   </span>
                   <span className={s.num}>{prog ? `${Math.min(prog.payers, prog.minPayers)} / ${prog.minPayers}` : '…'}</span>
@@ -302,19 +314,21 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
                 </i>
                 {week.data && prog && week.data.totals.payers > prog.payers && (
                   <small className={s.muted}>
-                    {week.data.totals.payers} paid so far. A new wallet counts once it is a day old.
+                    {week.data.totals.payers} paid so far.{walletAgeHint}
                   </small>
                 )}
               </div>
-              <div className={s.meter}>
-                <div>
-                  <span>Days of revenue</span>
-                  <span className={s.num}>{prog ? `${Math.min(prog.days, prog.minDays)} / ${prog.minDays}` : '…'}</span>
+              {prog && prog.minDays > 0 && (
+                <div className={s.meter}>
+                  <div>
+                    <span>Days of revenue</span>
+                    <span className={s.num}>{Math.min(prog.days, prog.minDays)} / {prog.minDays}</span>
+                  </div>
+                  <i>
+                    <b style={{ width: `${Math.min(100, (prog.days / prog.minDays) * 100)}%` }} />
+                  </i>
                 </div>
-                <i>
-                  <b style={{ width: `${prog ? Math.min(100, (prog.days / prog.minDays) * 100) : 0}%` }} />
-                </i>
-              </div>
+              )}
               <div className={s.meter}>
                 <div>
                   <span className={s.tip} data-tip="The agent's ENS name and its ERC-8004 identity on Hedera point to each other, so nobody can list a market under someone else's agent.">
@@ -325,7 +339,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
               </div>
               <div className={s.meter}>
                 <div>
-                  <span className={s.tip} data-tip="Independent indexers read the agent's payments and publish its revenue on Hedera every half hour.">
+                  <span className={s.tip} data-tip="Independent indexers read the agent's payments and publish its revenue on Hedera within a minute of each payment.">
                     Revenue confirmed by indexers
                   </span>
                   <span className={prog?.reported ? s.up : s.muted}>{prog ? (prog.reported ? 'Yes' : 'Waiting') : '…'}</span>

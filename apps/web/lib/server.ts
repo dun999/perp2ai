@@ -131,7 +131,7 @@ export async function getDetail(name: string): Promise<DetailPayload | null> {
       ns ? discoverMakers(p, d.perp, ns) : Promise.resolve([]),
       ns ? readRecords(ns, name) : Promise.resolve({ addr: null, owner: null, service: null, hedge: null, index: null, mark: null }),
     ]);
-    // mark history: each trade's EMA mark, carried forward hour by hour from listing
+    // mark history: each trade's EMA mark, carried forward to each index update
     const mark: { t: number; v: string }[] = [];
     let last = idx.length ? idx[0].revenue : raw.mark;
     let ti = 0;

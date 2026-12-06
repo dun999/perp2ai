@@ -1,11 +1,11 @@
 /**
- * Indexer agent. Every hour (epoch) it computes each agent's trailing revenue (INDEX_WINDOW: 24 hours on testnet) from outside
- * payers, from public payment records, signs a report and posts it to the Hedera Consensus Service.
+ * Indexer agent. Report outside revenue when payments arrive or leave the index window.
+ * Quiet agents get a heartbeat in a shared time bucket.
  * Several independent indexers run; the oracle keeps the median.
  */
 import { zeroAddress, type Address } from 'viem';
 import {
-  DAY,
+  DAY, HOUR, indexOracleAbi,
   DEMO_AGENTS,
   ROLES, RECORDS, resolveIdentity,
   activeDays,
@@ -20,12 +20,12 @@ import {
   perpMarketAbi,
   reportToJson,
   reportTypes,
-  type PayerProfile,
+  type PayerProfile, type Payment,
   type Report,
   type ReportMessage,
 } from '@perp2ai/core';
 import { RevenueFeedback } from './lib/revenue-feedback';
-import { argInt, chainNow, ctx, every, pace } from './lib/ctx';
+import { argInt, ctx, every, indexEpochSeconds } from './lib/ctx';
 
 const n = argInt('INDEXER', 0);
 const c = ctx({ name: `indexer-${n}`, keyIndex: ROLES.indexers[n], keyEnv: 'INDEXER_KEY' });
@@ -36,39 +36,112 @@ const registry = c.dep.identityRegistry;
 const feedback = new RevenueFeedback(c, c.dep.reputationRegistry, base.replace(/\/$/, ''));
 // payers must be this old to count; 14 days by default, shorter on a fresh testnet
 const rules = { minPayerAgeSec: Number(process.env.MIN_PAYER_AGE_DAYS ?? 14) * DAY };
+const pollSec = argInt('INDEX_POLL_SEC', c.mode === 'local' ? 2 : 5);
+const epochSec = indexEpochSeconds();
+// payments leaving the window are picked up by this regular report, not one report per expiry (HBAR)
+const heartbeatSec = argInt('INDEX_HEARTBEAT_MIN', 60) * 60;
+if (![pollSec, heartbeatSec].every((v) => Number.isSafeInteger(v) && v > 0) || heartbeatSec < epochSec) {
+  throw new Error('Index intervals must be positive seconds and the heartbeat must cover at least one epoch');
+}
+const heartbeatEpochs = Math.floor(heartbeatSec / epochSec);
 const extra = (process.env.AGENTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 /**
  * Agents to index: listed markets, names given in AGENTS, and every name the permissionless registrar
- * has issued. A registered name with no payments yet is skipped quietly instead of reported as zero.
+ * has issued that has a service record.
  */
-async function targets(): Promise<{ name: string; always: boolean }[]> {
+let targetCache: { at: number; list: Promise<{ name: string; always: boolean }[]> } | undefined;
+function targets() {
+  const now = Date.now();
+  if (!targetCache || now - targetCache.at > 60_000) {
+    const list = readTargets();
+    list.catch(() => { if (targetCache?.list === list) targetCache = undefined; });
+    targetCache = { at: now, list };
+  }
+  return targetCache.list;
+}
+
+async function readTargets(): Promise<{ name: string; always: boolean }[]> {
   const listed = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarkets' });
   const always = new Set([...listed.map((m) => m.name), ...extra, ...(c.mode === 'local' ? DEMO_AGENTS.map((a) => a.name) : [])]);
   const registered = c.agentNames ? (await c.agentNames.index.all().catch(() => [])).map((r) => agentName(r.label, c.agentNames!.parent)) : [];
-  // market makers sell quotes, not a service: their names are not agents to index
-  const makers = new Set((await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'makers' }))[1]);
-  return [...always].map((name) => ({ name, always: true })).concat(registered.filter((n) => !always.has(n) && !makers.has(n)).map((name) => ({ name, always: false })));
+  return [...always].map((name) => ({ name, always: true })).concat(registered.filter((n) => !always.has(n)).map((name) => ({ name, always: false })));
 }
 
-const profiles = new Map<string, PayerProfile>();
-const profiledAt = new Map<string, number>();
+const profileReads = new Map<string, { at: number; result: Promise<PayerProfile> }>();
+async function payerProfile(payer: string, now: number) {
+  let read = profileReads.get(payer);
+  if (!read || now - read.at >= 12 * HOUR) {
+    read = { at: now, result: c.revenue.profile(payer) };
+    profileReads.set(payer, read);
+  }
+  try {
+    return await read.result;
+  } catch (e) {
+    if (profileReads.get(payer) === read) profileReads.delete(payer);
+    throw e;
+  }
+}
 
-async function indexOne(name: string, epoch: number, now: number, always = true) {
-  const agent = await c.names.addr(name);
-  if (!agent) return c.log(`${name}: no address record, skipped`);
+let feedbackQueue = Promise.resolve();
+
+interface AgentState {
+  address: Address;
+  cursor?: string;
+  payments: Payment[];
+  dirty: boolean;
+  last?: Report;
+  checkQuorum: boolean;
+}
+const states = new Map<string, AgentState>();
+
+// ENS lives on Sepolia: read each name's service and payment address every few minutes, not every poll
+const nameCache = new Map<string, { at: number; agent: Address | null }>();
+async function agentAddress(name: string, always: boolean, now: number) {
+  const hit = nameCache.get(name);
+  if (hit && now - hit.at < 300) return hit.agent;
+  const agent = !always && !(await c.names.text(name, RECORDS.service)) ? null : ((await c.names.addr(name)) as Address | null);
+  nameCache.set(name, { at: now, agent });
+  return agent;
+}
+
+async function indexOne(name: string, head: { number: bigint; timestamp: bigint }, always: boolean) {
+  const now = Number(head.timestamp);
+  const agent = await agentAddress(name, always, now);
+  if (!agent) return;
+  const epoch = Math.floor(now / epochSec);
+  const since = now - 14 * DAY;
+  let state = states.get(name);
+  if (!state || state.address !== agent) {
+    // Keep the last signed epoch even if the name changes payment address mid-bucket.
+    state = { address: agent, payments: [], dirty: true, last: state?.last, checkQuorum: false };
+    states.set(name, state);
+  }
+  const batch = await c.revenue.paymentUpdates(agent, since, head, state.cursor);
+  state.payments = state.payments.filter((p) => p.timestamp >= since).concat(batch.payments);
+  state.cursor = batch.cursor;
+  state.dirty ||= batch.payments.length > 0;
+  const last = state.last;
+  if (last && last.epoch >= BigInt(epoch)) return;
+  const heartbeat = !last || Math.floor(Number(last.epoch) / heartbeatEpochs) < Math.floor(epoch / heartbeatEpochs);
+  if (!state.dirty && !heartbeat && last) {
+    if (!state.checkQuorum) return;
+    // A payment near a bucket boundary can split the votes. Rejoin in the next
+    // bucket if the oracle still lacks this result.
+    const ix = await c.pub.readContract({ address: c.dep.oracle, abi: indexOracleAbi, functionName: 'getIndex', args: [last.market] });
+    if (ix.revenue === last.revenue && ix.payers === last.payers && ix.activeDays === last.activeDays &&
+        ix.volBps === last.volBps && ix.agentId === last.agentId && ix.owner.toLowerCase() === last.owner.toLowerCase()) {
+      state.checkQuorum = false;
+      return;
+    }
+  }
+
   const ownerAddr = await c.names.owner(name);
   const agentId = await c.revenue.partyId(agent);
   const ownerId = ownerAddr ? await c.revenue.partyId(ownerAddr).catch(() => ownerAddr.toLowerCase()) : null;
-
-  const payments = await c.revenue.payments(agent, now - 14 * DAY, now);
-  if (!always && payments.length === 0) return;
-  for (const p of new Set(payments.map((x) => x.from))) {
-    if (!profiles.has(p) || epoch - (profiledAt.get(p) ?? 0) >= 12) {
-      profiles.set(p, await c.revenue.profile(p));
-      profiledAt.set(p, epoch);
-    }
-  }
+  const payments = state.payments;
+  const profiles = new Map<string, PayerProfile>();
+  for (const payer of new Set(payments.map((p) => p.from))) profiles.set(payer, await payerProfile(payer, now));
   const r = computeIndex({ agent: agentId, owner: ownerId, payments, profiles, now, rules });
   // the same filters over 14 days give the outside-payer history used for volatility and age
   const r14 = computeIndex({ agent: agentId, owner: ownerId, payments, profiles, now, rules: { ...rules, windowSec: 14 * DAY } });
@@ -92,14 +165,17 @@ async function indexOne(name: string, epoch: number, now: number, always = true)
   const signature = await c.wallet.signTypedData({ domain: oracleDomain(c.chainId, c.dep.oracle), types: reportTypes, primaryType: 'Report', message: report });
   const msg: ReportMessage = { type: 'perp2ai.report', name, indexer: me, report: reportToJson(report), signature };
   const sequence = await c.hcs.publisher.publish(c.hcs.topic, JSON.stringify(msg));
+  state.checkQuorum = state.dirty;
+  state.dirty = false;
+  state.last = report;
   if (sequence && report.agentId) {
-    // reputation is a by-product; a failed post (e.g. low HBAR) must never stop revenue reporting
-    try {
+    // Serialize writes from this reputation wallet without delaying other agents' reports.
+    feedbackQueue = feedbackQueue.then(async () => {
       const endpoint = (await c.names.text(name, RECORDS.service)) || (await c.names.text(name, RECORDS.quote)) || '';
       await feedback.publish(msg, sequence, endpoint);
-    } catch (e) {
+    }).catch((e) => {
       c.log(`reputation post for ${name} failed: ${(e as Error).message.split('\n')[0]}`);
-    }
+    });
   }
 
   const drops = [
@@ -113,12 +189,15 @@ async function indexOne(name: string, epoch: number, now: number, always = true)
   );
 }
 
-let lastEpoch = 0;
 c.log(`indexer ${n} (${me}) posting to HCS topic ${c.hcs.topic}, payers count after ${rules.minPayerAgeSec / DAY} days`);
-await every(pace(1500, 30_000), async () => {
-  const now = await chainNow(c.pub);
-  const epoch = Math.floor(now / 3600);
-  if (epoch <= lastEpoch) return;
-  for (const { name, always } of await targets()) await indexOne(name, epoch, now, always).catch((e) => c.log(`${name}: ${(e as Error).message.split('\n')[0]}`));
-  lastEpoch = epoch;
+const inFlight = new Set<string>();
+await every(pollSec * 1000, async () => {
+  const [head, agents] = await Promise.all([c.pub.getBlock(), targets()]);
+  for (const { name, always } of agents) {
+    if (inFlight.has(name)) continue;
+    inFlight.add(name);
+    void indexOne(name, head, always)
+      .catch((e) => c.log(`${name}: ${(e as Error).message.split('\n')[0]}`))
+      .finally(() => inFlight.delete(name));
+  }
 });

@@ -1,6 +1,6 @@
 /**
  * Local only: fast-forwards the chain one hour every tick so a demo shows days of revenue,
- * hourly funding and index epochs in minutes.
+ * hourly funding and payment expiries in minutes.
  */
 import { createTestClient, http } from 'viem';
 import { localChain, publicClientFor } from '@perp2ai/core';

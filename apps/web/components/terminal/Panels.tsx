@@ -42,7 +42,7 @@ export interface AgentProfile {
   listing: {
     eligible: boolean;
     checks: { label: string; ok: boolean; detail: string }[];
-    progress?: { payers: number; minPayers: number; days: number; minDays: number; reported: boolean };
+    progress?: { payers: number; minPayers: number; days: number; minDays: number; payerAgeDays: number; reported: boolean };
   } | null;
 }
 

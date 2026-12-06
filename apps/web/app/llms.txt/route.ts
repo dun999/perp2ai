@@ -11,7 +11,7 @@ async function listingRules() {
   const params = d ? await pub().readContract({ address: d.perp, abi: perpMarketAbi, functionName: 'params' }).catch(() => null) : null;
   return {
     minPayers: params ? Number(params[10]) : 10,
-    minDays: params ? Number(params[11]) : 1,
+    minDays: params ? Number(params[11]) : CHAIN_ID === 296 ? 0 : 1,
     maxAgeHours: params ? Math.round(Number(params[12]) / 3600) : 6,
     payerAgeDays: Number(process.env.MIN_PAYER_AGE_DAYS ?? 14),
     quorum: Number(process.env.QUORUM ?? 2),
@@ -83,12 +83,11 @@ A market opens only for an agent whose ENS name and ERC-8004 identity point to e
 
 ## Get listed
 
-Payments to the address on your name are your revenue. The index is the outside revenue of the last 24 hours, with each customer capped at 10% of it, so an agent needs at least 10 customers for a non-zero index. A market opens when all of these pass:
+Payments to the address on your name are your revenue. The index is the outside revenue of the last 24 hours, with each customer capped at 10% of it, so an agent needs at least 10 customers for a non-zero index. Indexers report within a minute of each payment. A market opens when all of these pass:
 
 - The name has a payment address.
 - The indexers confirm the ERC-8004 identity.
-- At least ${r.minPayers} outside customers paid in the last 24 hours. A customer counts once its wallet is ${days(r.payerAgeDays)} old.
-- At least ${days(r.minDays)} of payments.
+- At least ${r.minPayers} outside customers paid in the last 24 hours. ${r.payerAgeDays === 0 ? 'Every outside customer counts as soon as it pays.' : `A customer counts once its wallet is ${days(r.payerAgeDays)} old.`}${r.minDays > 0 ? `\n- At least ${days(r.minDays)} of payments.` : ''}
 - At least ${r.quorum} independent indexers report the revenue. Reports older than ${r.maxAgeHours} hours do not count.
 
 GET /api/v1/agents/{name} shows each check in listing.checks. When all pass, anyone may call PerpMarket.listMarket(name). The relayer also does it on its own.

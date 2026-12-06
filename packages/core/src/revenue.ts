@@ -1,11 +1,20 @@
 import { erc20Abi, getAddress, parseAbiItem, type Address, type PublicClient } from 'viem';
 import type { PayerProfile, Payment } from './indexCalc';
 
+interface PaymentBatch {
+  payments: Payment[];
+  /** Last block or mirror consensus timestamp completely scanned. */
+  cursor?: string;
+}
+
+type Head = { number: bigint; timestamp: bigint };
+
 /** Where indexers read an agent's payment records from. */
 export interface RevenueSource {
   /** canonical id for a party (lowercase address, or Hedera account id) */
   partyId(address: Address): Promise<string>;
   payments(agent: Address, since: number, until: number): Promise<Payment[]>;
+  paymentUpdates(agent: Address, since: number, head: Head, cursor?: string): Promise<PaymentBatch>;
   profile(party: string): Promise<PayerProfile>;
 }
 
@@ -36,12 +45,23 @@ export class EvmRevenue implements RevenueSource {
     return t;
   }
 
-  private async logs(args: { from?: Address; to?: Address }) {
-    return this.client.getLogs({ address: this.usdc, event: transferEvent, args, fromBlock: this.fromBlock, toBlock: 'latest' });
+  private async logs(args: { from?: Address; to?: Address }, fromBlock = this.fromBlock, toBlock: bigint | 'latest' = 'latest') {
+    return this.client.getLogs({ address: this.usdc, event: transferEvent, args, fromBlock, toBlock });
   }
 
   async payments(agent: Address, since: number, until: number): Promise<Payment[]> {
-    const logs = await this.logs({ to: getAddress(agent) });
+    return this.readPayments(agent, since, until, this.fromBlock, 'latest');
+  }
+
+  async paymentUpdates(agent: Address, since: number, head: Head, cursor?: string): Promise<PaymentBatch> {
+    const from = cursor === undefined ? this.fromBlock : BigInt(cursor) + 1n;
+    if (from > head.number) return { payments: [], cursor };
+    const payments = await this.readPayments(agent, since, Number(head.timestamp), from, head.number);
+    return { payments, cursor: head.number.toString() };
+  }
+
+  private async readPayments(agent: Address, since: number, until: number, from: bigint, to: bigint | 'latest') {
+    const logs = await this.logs({ to: getAddress(agent) }, from, to);
     const out: Payment[] = [];
     for (const l of logs) {
       const t = await this.ts(l.blockNumber);
@@ -90,7 +110,7 @@ export class MirrorRevenue implements RevenueSource {
     return (await r.json()) as T;
   }
 
-  private async txs(account: string, query: string, maxPages = 20): Promise<MirrorTx[]> {
+  private async txs(account: string, query: string, maxPages = Infinity): Promise<MirrorTx[]> {
     const out: MirrorTx[] = [];
     let next: string | null = `/api/v1/transactions?account.id=${account}&result=success&${query}`;
     for (let i = 0; next && i < maxPages; i++) {
@@ -112,17 +132,27 @@ export class MirrorRevenue implements RevenueSource {
   }
 
   async payments(agent: Address, since: number, until: number): Promise<Payment[]> {
+    return (await this.readPayments(agent, since, until)).payments;
+  }
+
+  async paymentUpdates(agent: Address, since: number, head: Head, cursor?: string) {
+    return this.readPayments(agent, since, Number(head.timestamp), cursor);
+  }
+
+  private async readPayments(agent: Address, since: number, until: number, cursor?: string): Promise<PaymentBatch> {
     const id = await this.partyId(agent);
-    const txs = await this.txs(id, `transactiontype=CRYPTOTRANSFER&order=asc&limit=100&timestamp=gte:${since}&timestamp=lt:${until}`);
+    // Advance only through records the mirror has served. Its view can lag the chain tip.
+    const lower = cursor && Number(cursor) >= since ? `gt:${cursor}` : `gte:${since}`;
+    const txs = await this.txs(id, `transactiontype=CRYPTOTRANSFER&order=asc&limit=100&timestamp=${lower}&timestamp=lt:${until + 1}`);
     const out: Payment[] = [];
     for (const tx of txs) {
       const tt = (tx.token_transfers ?? []).filter((t) => t.token_id === this.usdcTokenId);
       const credit = tt.find((t) => t.account === id && t.amount > 0);
       const debits = tt.filter((t) => t.amount < 0);
       if (!credit || debits.length !== 1) continue;
-      out.push({ from: debits[0].account, to: id, amount: BigInt(credit.amount), timestamp: Math.floor(Number(tx.consensus_timestamp)), id: tx.transaction_id });
+      out.push({ from: debits[0].account, to: id, amount: BigInt(credit.amount), timestamp: Number(tx.consensus_timestamp.split('.')[0]), id: tx.transaction_id });
     }
-    return out;
+    return { payments: out, cursor: txs.at(-1)?.consensus_timestamp ?? cursor };
   }
 
   async profile(party: string): Promise<PayerProfile> {
