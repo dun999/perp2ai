@@ -1,5 +1,5 @@
 /** Register or repair the eight demo identities. The live entry point targets Hedera testnet and Sepolia. */
-import { getAddress, parseEther, parseEventLogs, stringToHex, zeroAddress, type Address, type Hex } from 'viem';
+import { getAddress, pad, parseEther, parseEventLogs, stringToHex, toEventSelector, zeroAddress, type Address, type Hex } from 'viem';
 import {
   DEMO_AGENTS, DEMO_MAKERS, ROLES, RECORDS, RegistrarNames, agentRegistrarAbi, identityAbi, reputationAbi,
   identityHint, ensIdentityKey, labelOf, localKey, nodeOf, publicClientFor, registrationUrl, resolveIdentity,
@@ -53,6 +53,25 @@ const participants = [
     texts: [{ key: 'description', value: 'Perp2AI demo trader' }] })),
 ];
 
+/** On Hedera, an identity this owner already minted for `name`, e.g. when an earlier run stopped before linking it. */
+async function mintedBefore(owner: Address, name: string): Promise<bigint | undefined> {
+  const mirror = process.env.HEDERA_MIRROR_URL;
+  if (local || !mirror || !registry) return;
+  const address = registry;
+  const now = Math.floor(Date.now() / 1000);
+  const q = new URLSearchParams({ topic0: toEventSelector('Registered(uint256,string,address)'), topic2: pad(owner), order: 'desc', limit: '25' });
+  const r = await fetch(`${mirror}/api/v1/contracts/${registry}/results/logs?${q}&timestamp=gte:${now - 6 * 86_400}&timestamp=lte:${now}`);
+  if (!r.ok) return;
+  for (const l of ((await r.json()) as { logs: { topics: Hex[] }[] }).logs) {
+    const id = BigInt(l.topics[1]);
+    const [ens, holder] = await Promise.all([
+      pub.readContract({ address, abi: identityAbi, functionName: 'getMetadata', args: [id, 'ens'] }),
+      pub.readContract({ address, abi: identityAbi, functionName: 'ownerOf', args: [id] }),
+    ]);
+    if (ens === stringToHex(name) && getAddress(holder) === owner) return id;
+  }
+}
+
 for (const participant of participants) {
   const { label, key, texts } = participant;
   const wallet = walletFor(key, chainId, rpc);
@@ -67,7 +86,7 @@ for (const participant of participants) {
   } else if (getAddress(nameOwner) !== owner) throw new Error(`${name} belongs to a different ENS owner`);
   const identity = await resolveIdentity(pub, names, chainId, registry, name);
   if (identity && getAddress(identity.owner) !== owner) throw new Error(`${name} links to another identity owner`);
-  let id = identity?.agentId;
+  let id = identity?.agentId ?? (await mintedBefore(owner, name));
   const uri = registrationUrl(base, name);
   if (!id && funder) {
     const balance = await pub.getBalance({ address: owner });
@@ -82,24 +101,32 @@ for (const participant of participants) {
     const event = parseEventLogs({ abi: identityAbi, eventName: 'Registered', logs: r.logs.filter(l => getAddress(l.address) === getAddress(registry)) })[0];
     if (r.status !== 'success' || !event || getAddress(event.args.owner) !== owner) throw new Error(`registration failed for ${name}`);
     id = event.args.agentId;
-  } else if (!identity?.linked.registry) {
+  } else if (identity && !identity.linked.registry) {
     throw new Error(`existing identity has different ENS metadata for ${name}`);
-  } else if (identity.registrationUrl !== uri) {
+  } else if (identity && identity.registrationUrl !== uri) {
     const tx = await wallet.writeContract({ address: registry, abi: identityAbi, functionName: 'setAgentURI', args: [id, uri] });
     if ((await pub.waitForTransactionReceipt({ hash: tx })).status !== 'success') throw new Error('agentURI update failed');
   }
   const wanted = [{ key: ensIdentityKey(chainId, registry, id), value: '1' }, { key: identityHint, value: id.toString() }];
   const missing = [];
   for (const t of wanted) if ((await names.text(name, t.key)) !== t.value) missing.push(t);
-  if (missing.length) {
+  // public RPCs are load-balanced: a node a block behind returns the nonce from before this run's name
+  // registration and the signature no longer matches, so sign again with a fresh read
+  for (let attempt = 1; missing.length; attempt++) {
     const [nonce, block] = await Promise.all([
       ens.readContract({ address: registrar, abi: agentRegistrarAbi, functionName: 'nonces', args: [owner] }),
       ens.getBlock(),
     ]);
     const deadline = block.timestamp + 3600n;
     const signature = await ensWallet.signTypedData({ account: ensWallet.account, ...updateTextsTypedData(ensChainId, registrar, { node, owner, texts: missing, nonce, deadline }) });
-    const tx = await relayer.writeContract({ address: registrar, abi: agentRegistrarAbi, functionName: 'setTextsFor', args: [node, owner, missing, deadline, signature] });
-    if ((await ens.waitForTransactionReceipt({ hash: tx })).status !== 'success') throw new Error(`ENS update failed for ${name}`);
+    try {
+      const tx = await relayer.writeContract({ address: registrar, abi: agentRegistrarAbi, functionName: 'setTextsFor', args: [node, owner, missing, deadline, signature] });
+      if ((await ens.waitForTransactionReceipt({ hash: tx })).status !== 'success') throw new Error(`ENS update failed for ${name}`);
+      break;
+    } catch (e) {
+      if (attempt >= 4) throw e;
+      await new Promise((r) => setTimeout(r, 6000));
+    }
   }
   console.log(`${name} linked to ERC-8004 agent ${id}`);
 }

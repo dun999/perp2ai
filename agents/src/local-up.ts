@@ -2,9 +2,10 @@
  * `pnpm dev`: the whole Perp2AI market on your machine.
  * anvil -> deploy contracts -> HCS emulator -> seed 14 days of agent revenue -> every agent -> web.
  */
-import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, rmSync } from 'node:fs';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync, readdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { DEMO_AGENTS, DEMO_MAKERS, ROLES, localAccount, localKey } from '@perp2ai/core';
 
@@ -73,6 +74,12 @@ const genesis = process.env.PERP2AI_LOCAL_GENESIS;
 const dep = join(root, 'deployments/31337.json');
 if (genesis && (!existsSync(genesis) || !existsSync(dep))) {
   throw new Error('local genesis requires its matching deployments/31337.json');
+}
+// anvil writes its state under ~/.foundry/anvil/tmp and only removes it on a clean exit; with no anvil
+// running, every folder there is a leftover from a killed run (a long stack run leaves several GB)
+if (spawnSync('pgrep', ['-x', 'anvil']).status !== 0) {
+  const tmp = join(homedir(), '.foundry/anvil/tmp');
+  if (existsSync(tmp)) for (const d of readdirSync(tmp)) if (d.startsWith('anvil-state-')) rmSync(join(tmp, d), { recursive: true, force: true });
 }
 start('anvil', 'anvil', ['--port', '8545', '--chain-id', '31337', '--silent', '--gas-limit', '100000000',
   ...(genesis ? ['--init', genesis] : [])]);
