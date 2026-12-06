@@ -32,7 +32,7 @@ import {
   type RevenueSource,
 } from '@perp2ai/core';
 import { loadEnsDeployment } from '@perp2ai/core/deploy';
-import { identityProfile } from './identity';
+import { agentIdFromTx, identityProfile } from './identity';
 import { ApiError } from './api';
 import { CHAIN_ID, IS_LOCAL, RPC_URL, deployment, getMarkets, names, pub } from './server';
 
@@ -402,6 +402,11 @@ export async function updateRecords(body: Record<string, unknown>, relay: boolea
   const node = nodeOf(agentName(label, cfg.parent));
   const contract = { address: cfg.registrar, abi: agentRegistrarAbi } as const;
   let texts = cleanTexts(body.texts);
+  // agents usually know their registration transaction, not the minted ID: read it from the receipt
+  if (body.registrationTx !== undefined) {
+    if (typeof body.registrationTx !== 'string' || !/^0x[0-9a-fA-F]{64}$/.test(body.registrationTx)) throw new ApiError(400, 'registrationTx must be a transaction hash');
+    body = { ...body, agentId: (await agentIdFromTx(body.registrationTx as Hex, owner, agentName(label, cfg.parent))).toString() };
+  }
   if (body.agentId !== undefined) {
     if (texts.length || typeof body.agentId !== 'string' || !/^[1-9]\d{0,77}$/.test(body.agentId) || BigInt(body.agentId) >= 2n ** 256n) {
       throw new ApiError(400, 'supply a positive decimal uint256 agentId or texts');

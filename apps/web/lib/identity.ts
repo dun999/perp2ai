@@ -1,4 +1,4 @@
-import { encodeFunctionData, isAddress, recoverTypedDataAddress, stringToHex } from 'viem';
+import { encodeFunctionData, getAddress, isAddress, parseEventLogs, recoverTypedDataAddress, stringToHex, type Address, type Hex } from 'viem';
 import {
   HCS_LOCAL_URL, LOCAL_TOPIC, RECORDS, identityAbi, reputationAbi, registrationUrl, resolveIdentity,
   nodeOf, readTopic, oracleDomain, reportTypes, reportFromJson, type ReportMessage,
@@ -43,6 +43,19 @@ export async function registerIdentity(name: string, from: unknown) {
   const data = encodeFunctionData({ abi: identityAbi, functionName: 'register', args: [agentURI, [{ metadataKey: 'ens', metadataValue: stringToHex(name) }]] });
   return { agentURI, transaction: { to: registry, data, value: '0', rpcUrl: RPC_URL, chainId: CHAIN_ID },
     next: 'Read agentId from Registered in your receipt. POST {label, owner, agentId} to /api/v1/names/records/prepare, sign typedData, then relay via /api/v1/names/records.' };
+}
+
+/** The agent ID minted by `owner` for `name` in a registration transaction, read from its receipt. */
+export async function agentIdFromTx(hash: Hex, owner: Address, name: string) {
+  const registry = deployment()?.identityRegistry;
+  if (!registry) throw new ApiError(503, 'identity registry unavailable');
+  const r = await pub().getTransactionReceipt({ hash }).catch(() => null);
+  if (!r || r.status !== 'success') throw new ApiError(404, 'registration transaction not found or failed');
+  const ev = parseEventLogs({ abi: identityAbi, eventName: 'Registered', logs: r.logs.filter((l) => getAddress(l.address) === getAddress(registry)) })[0];
+  if (!ev || getAddress(ev.args.owner) !== getAddress(owner)) throw new ApiError(400, 'no ERC-8004 registration by this owner in that transaction');
+  const ens = await pub().readContract({ address: registry, abi: identityAbi, functionName: 'getMetadata', args: [ev.args.agentId, 'ens'] });
+  if (ens !== stringToHex(name)) throw new ApiError(400, 'that identity names a different ENS name');
+  return ev.args.agentId;
 }
 
 export async function identityProfile(name: string) {

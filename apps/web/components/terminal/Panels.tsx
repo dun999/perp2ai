@@ -31,6 +31,14 @@ export interface AgentProfile {
   owner: string | null;
   paymentAddress: string | null;
   records: Record<string, string>;
+  erc8004?: {
+    agentRegistry: string;
+    agentId: string;
+    owner: string;
+    registrationUrl: string;
+    verified: boolean;
+    reputation: { revenue7d: string | null; count: string; indexers: string[] };
+  } | null;
   listing: {
     eligible: boolean;
     checks: { label: string; ok: boolean; detail: string }[];
@@ -119,6 +127,28 @@ export function PaymentsPanel({ p, error, demo, now, chainId }: { p: PaymentsDTO
 
 /** The agent's ENS name and what it publishes there, for a listed market or a named agent. */
 export function AgentPanel({ d, p }: { d?: DetailPayload | null; p?: AgentProfile | null }) {
+  const id = p?.erc8004;
+  const identity: [string, React.ReactNode][] = id
+    ? [
+        [
+          'ERC-8004 identity',
+          <>
+            Agent #{id.agentId} on Hedera{id.verified ? ', linked both ways with the ENS name' : ', not yet linked from the ENS name'} ·{' '}
+            <a className={s.ext} href={id.registrationUrl} target="_blank" rel="noreferrer">
+              Registration file
+            </a>
+          </>,
+        ],
+        [
+          'Reputation',
+          id.reputation.revenue7d
+            ? `${usd(id.reputation.revenue7d, 2)} weekly revenue, confirmed by ${id.reputation.count} indexer report${id.reputation.count === '1' ? '' : 's'}`
+            : 'No indexer reports yet',
+        ],
+      ]
+    : p
+      ? [['ERC-8004 identity', 'None yet']]
+      : [];
   const rows: [string, string | null | undefined][] = d
     ? [
         ['ENS name', d.market.name],
@@ -141,14 +171,12 @@ export function AgentPanel({ d, p }: { d?: DetailPayload | null; p?: AgentProfil
   if (!rows.length) return <Msg>Loading…</Msg>;
   return (
     <dl className={s.kv}>
-      {rows
-        .filter(([, v]) => v)
-        .map(([k, v]) => (
-          <div key={k}>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
-          </div>
-        ))}
+      {[...rows.filter(([, v]) => v), ...identity].map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
     </dl>
   );
 }

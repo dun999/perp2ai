@@ -25,12 +25,13 @@ async function relaySigned(route: string, body: object) {
 }
 await relaySigned(api + '/names', { label, owner: address, addr: address, texts: [] });
 const mint = await request<{ transaction: UnsignedTx }>(path + '/erc8004', { from: address });
-signed.push(await send(mint.transaction, contracts.identityRegistry));
+const registrationTx = await send(mint.transaction, contracts.identityRegistry);
+signed.push(registrationTx);
 type IdentityProfile = { erc8004: { agentId: string; owner: Hex; verified: boolean } };
+// link by transaction hash, as an agent on a public network would (the API reads the ID from the receipt)
+await relaySigned(api + '/names/records', { label, owner: address, registrationTx });
 const minted = (await request<IdentityProfile>(path)).erc8004;
-assert(minted && minted.owner.toLowerCase() === address.toLowerCase() && !minted.verified);
-await relaySigned(api + '/names/records', { label, owner: address, agentId: minted.agentId });
-assert((await request<IdentityProfile>(path)).erc8004.verified);
+assert(minted && minted.owner.toLowerCase() === address.toLowerCase() && minted.verified);
 const registration = await request<{ registrations: { agentId: number }[] }>(path + '/registration.json');
 assert.equal(String(registration.registrations[0].agentId), minted.agentId);
 console.log(`Registered ${name} and verified ERC-8004 agent ${minted.agentId}`);

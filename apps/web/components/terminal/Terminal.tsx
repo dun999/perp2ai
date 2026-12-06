@@ -175,6 +175,11 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
 
       <section className={s.marketBar} aria-label="Selected agent">
         <AgentPicker current={selected} rows={rows} onPick={select} />
+        {profile.data?.erc8004?.verified && (
+          <span className={`${s.badge} ${s.tip}`} data-tip={`ERC-8004 agent #${profile.data.erc8004.agentId}. Its ENS name and on-chain identity point to each other.`}>
+            Verified agent
+          </span>
+        )}
         {profile.data?.records.description && <span className={s.about}>{profile.data.records.description}</span>}
         {m ? (
           <>
@@ -308,6 +313,14 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
                 <i>
                   <b style={{ width: `${prog ? Math.min(100, (prog.days / prog.minDays) * 100) : 0}%` }} />
                 </i>
+              </div>
+              <div className={s.meter}>
+                <div>
+                  <span className={s.tip} data-tip="The agent's ENS name and its ERC-8004 identity on Hedera point to each other, so nobody can list a market under someone else's agent.">
+                    Verified identity
+                  </span>
+                  <span className={profile.data?.erc8004?.verified ? s.up : s.muted}>{profile.data ? (profile.data.erc8004?.verified ? 'Yes' : 'Waiting') : '…'}</span>
+                </div>
               </div>
               <div className={s.meter}>
                 <div>

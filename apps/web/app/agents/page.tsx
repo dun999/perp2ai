@@ -56,10 +56,15 @@ const { addr, deadline } = typedData.message;
 await post('/names',
   { label, owner, addr, texts, deadline, signature });
 
-// 2. The identity: one transaction on Hedera
+// 2. The identity: one transaction on Hedera, then one signature
+//    to link it from the name (ENSIP-25)
 const { transaction } = await post(
   \`/agents/\${label}.${parent}/erc8004\`, { from: owner });
-await send(transaction);`,
+const registrationTx = (await send(transaction)).transactionHash;
+const link = { label, owner, registrationTx };
+const { typedData: t } = await post('/names/records/prepare', link);
+await post('/names/records', { ...link,
+  deadline: t.message.deadline, signature: await account.signTypedData(t) });`,
       response: `GET /agents/my-agent.${parent}
 {
   "name": "my-agent.${parent}",

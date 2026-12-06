@@ -82,6 +82,24 @@ export const openapi = {
     '/api/v1/agents/{name}': {
       get: { summary: 'ENS records, market and listing eligibility for one agent', operationId: 'getAgent', parameters: [name], responses: { 200: ok('Agent profile'), 404: err } },
     },
+    '/api/v1/agents/{name}/registration.json': {
+      get: { summary: 'ERC-8004 registration file (the agentURI): name, description, services and on-chain registrations', operationId: 'getRegistration', parameters: [name],
+        responses: { 200: ok('ERC-8004 registration-v1 document'), 404: err } },
+    },
+    '/api/v1/agents/{name}/erc8004': post('registerIdentity', 'Build the ERC-8004 register transaction for the agent to send on Hedera', object({ from: addr }),
+      object({ agentURI: { type: 'string' }, transaction: tx, next: { type: 'string' } })),
+    '/api/v1/agents/{name}/reports/{sequence}': {
+      get: { summary: 'A signed indexer report from the Hedera Consensus Service topic; the feedbackURI of reputation entries', operationId: 'getReport',
+        parameters: [name, { name: 'sequence', in: 'path', required: true, schema: { type: 'integer' } }], responses: { 200: ok('Signed report message'), 404: err } },
+    },
+    '/api/v1/names/records/prepare': post('prepareRecords',
+      'Typed data to update records on a name you own. Pass registrationTx (or agentId) to write the ENSIP-25 link to your ERC-8004 identity, or texts',
+      { type: 'object', properties: { label: { type: 'string' }, owner: addr, registrationTx: { type: 'string' }, agentId: integer, texts: array({ type: 'object' }) }, required: ['label', 'owner'] },
+      object({ typedData: { type: 'object' }, next: { type: 'string' } })),
+    '/api/v1/names/records': post('updateRecords', 'Submit the signed record update; the relayer pays the gas',
+      { type: 'object', properties: { label: { type: 'string' }, owner: addr, registrationTx: { type: 'string' }, agentId: integer, texts: array({ type: 'object' }), deadline: integer, signature: { type: 'string' } },
+        required: ['label', 'owner', 'deadline', 'signature'] },
+      object({ node: { type: 'string' }, tx: { type: 'string' }, chainId: { type: 'integer' } })),
     '/api/v1/agents/{name}/revenue': {
       get: {
         summary: "The agent's income history from public payment records",

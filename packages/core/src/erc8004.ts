@@ -48,16 +48,8 @@ class MetadataIndex {
   }
   private async refresh() {
     const head = await this.pub.getBlockNumber({ cacheTime: 0 });
-    if (this.next === undefined) {
-      let low = 0n, high = head;
-      while (low < high) {
-        const mid = (low + high) / 2n;
-        const code = await this.pub.getCode({ address: this.address, blockNumber: mid });
-        if (code && code !== '0x') high = mid;
-        else low = mid + 1n;
-      }
-      this.next = low;
-    }
+    // only used on local chains (see resolveIdentity), which are short, so read from the start
+    this.next ??= 0n;
     while (this.next <= head) {
       const fromBlock: bigint = this.next;
       const toBlock = fromBlock + 8999n < head ? fromBlock + 8999n : head;
