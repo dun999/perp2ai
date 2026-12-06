@@ -93,7 +93,7 @@ export async function order(body: Body, close: boolean) {
   }
   const { quotes, failures } = await requestQuotes(m.name, size, taker);
   const best = bestQuote(quotes);
-  if (!best) throw new ApiError(503, 'no maker supplied a matching quote');
+  if (!best) throw new ApiError(503, `no maker supplied a matching quote${failures.length ? ` (${failures.map(f => `${f.maker.name}: ${f.error}`).join('; ')})` : ''}`);
   const data = encodeFunctionData({ abi: perpMarketAbi, functionName: 'trade', args: [best.quote, best.signature] });
   return { quote: best.quote, signature: best.signature, quotes, failures: failures.map(f => ({ maker: f.maker.name, error: f.error })), transaction: transaction(contract.address, data) };
 }

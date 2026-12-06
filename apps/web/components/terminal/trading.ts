@@ -62,7 +62,11 @@ export async function post<T>(path: string, body: unknown): Promise<T> {
 
 /** Server messages are written for agents; say the common ones in plain words. */
 function plain(e: string) {
-  if (/no maker supplied/i.test(e)) return 'No market maker can fill this size right now. Try a smaller size.';
+  if (/no maker supplied/i.test(e)) {
+    if (/open interest cap/i.test(e)) return 'This size is over the open interest limit of this market right now. Try a smaller size.';
+    if (/fetch failed|ENOTFOUND|ECONNREFUSED|timed? ?out|abort/i.test(e)) return 'The market makers cannot be reached right now. Try again in a minute.';
+    return 'No market maker can fill this order right now.';
+  }
   if (/no open position/i.test(e)) return 'You have no open position here.';
   if (/takeProfit must/i.test(e)) return 'Take profit must be above the mark price for a long, below it for a short.';
   if (/stopLoss must/i.test(e)) return 'Stop loss must be below the mark price for a long, above it for a short.';
