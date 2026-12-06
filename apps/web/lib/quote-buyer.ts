@@ -1,9 +1,9 @@
 import { createWalletClient, http, nonceManager, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { ROLES, buyQuotes, chainFor, discoverMakers, evmPayer, localKey, perpDomain, usdc } from '@perp2ai/core';
-import { hederaPayer } from '@perp2ai/core/node';
+import { hederaNetworkOf, hederaPayer } from '@perp2ai/core/node';
 import { ApiError } from './api';
-import { CHAIN_ID, IS_LOCAL, RPC_URL, deployment, names, pub } from './server';
+import { CHAIN_ID, IS_LOCAL, MIRROR_URL, RPC_URL, deployment, names, pub } from './server';
 
 /**
  * On the server that also runs the makers, reach them over the internal network instead of the public
@@ -28,7 +28,7 @@ export async function requestQuotes(market: string, size: bigint, taker: Address
   if (!d || !ns || !key) throw new ApiError(503, 'quote agent not configured');
   const payer = IS_LOCAL
     ? evmPayer(createWalletClient({ account: privateKeyToAccount(key, { nonceManager }), chain: chainFor(CHAIN_ID, RPC_URL), transport: http(RPC_URL) }), pub())
-    : hederaPayer({ network: CHAIN_ID === 295 ? 'mainnet' : 'testnet', key, mirror: process.env.HEDERA_MIRROR_URL ?? 'https://testnet.mirrornode.hedera.com' });
+    : hederaPayer({ network: hederaNetworkOf(CHAIN_ID), key, mirror: MIRROR_URL });
   const makers = (await discoverMakers(pub(), d.perp, ns))
     .filter(m => m.address.toLowerCase() !== taker.toLowerCase())
     .map(m => ({ ...m, endpoint: route(m.endpoint) }));

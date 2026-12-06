@@ -32,6 +32,8 @@ import {
   deriveKey,
   ensIdentityKey,
   ensV2Owner,
+  extraUsdcTokenIds,
+  hederaEvmAddress,
   identityHint,
   labelOf,
   nodeOf,
@@ -83,8 +85,7 @@ const only = process.env.ONLY ? new Set(process.env.ONLY.split(',').map((s) => s
 // ------------------------------------------------------------------------------------------ ENSv2
 
 const HEDERA_CHAIN = 296;
-const longZero = (id: string) => `0x${BigInt(id.split('.')[2]).toString(16).padStart(40, '0')}` as Address;
-const tokens = [process.env.USDC_TOKEN_ID ?? '0.0.11752644', ...(process.env.EXTRA_USDC_TOKEN_IDS ?? '0.0.429274').split(',')].map((t) => t.trim()).filter(Boolean);
+const tokens = [(process.env.USDC_TOKEN_ID ?? '0.0.11752644').trim(), ...extraUsdcTokenIds(HEDERA_CHAIN, process.env.EXTRA_USDC_TOKEN_IDS)].filter(Boolean);
 const legacy = new RegistrarNames(pub, registrar, 'ens');
 const identityRegistry = loadDeployment(HEDERA_CHAIN)?.identityRegistry;
 
@@ -120,7 +121,7 @@ async function moveToV2(subnames: Address, s: Spec) {
   if (legacyOwner !== '0x0000000000000000000000000000000000000000' && getAddress(legacyOwner) !== getAddress(s.owner.account.address)) {
     throw new Error(`${s.name} is owned by ${legacyOwner} on the earlier registrar, not by the configured key`);
   }
-  const data = [{ key: 'payment-preference', value: paymentPreference(tokens.map((t) => ({ chainId: HEDERA_CHAIN, token: longZero(t) }))) }];
+  const data = [{ key: 'payment-preference', value: paymentPreference(tokens.map((t) => ({ chainId: HEDERA_CHAIN, token: hederaEvmAddress(t) }))) }];
   if (s.payKey) {
     const expiresAt = BigInt(Math.floor(Date.now() / 1000) + 365 * 86400);
     data.push(...(await ownedAccountRecords({ name: s.name, ensChainId: 11155111, accountChainId: HEDERA_CHAIN, signers: [wallet(s.payKey)], expiresAt })));

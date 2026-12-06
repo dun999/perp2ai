@@ -25,6 +25,7 @@ import type { AccountDTO, DetailPayload, MarketDTO, MarketsPayload, PublicConfig
 export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? 31337);
 export const RPC_URL = process.env.NEXT_PUBLIC_RPC_URL ?? (CHAIN_ID === 31337 ? 'http://127.0.0.1:8545' : 'https://testnet.hashio.io/api');
 export const IS_LOCAL = CHAIN_ID === 31337;
+export const MIRROR_URL = process.env.HEDERA_MIRROR_URL ?? 'https://testnet.mirrornode.hedera.com';
 
 let cached: PublicClient | null = null;
 export function pub(): PublicClient {
@@ -46,6 +47,12 @@ export function publicConfig(): PublicConfig {
 }
 
 let ensPub: PublicClient | null = null;
+/** The client for the ENS chain (Sepolia or mainnet), shared by name lookups and the agent registrar. */
+export function ensClient(chainId: number, rpcUrl: string): PublicClient {
+  ensPub ??= createPublicClient({ chain: chainFor(chainId, rpcUrl), transport: http(rpcUrl) }) as PublicClient;
+  return ensPub;
+}
+
 /** ENS reads; agent names under the registrar's parent are read from the registrar directly. */
 export function names(): NameService | null {
   const d = deployment();
@@ -57,11 +64,11 @@ export function names(): NameService | null {
   const ensRpc = process.env.ENS_RPC_URL;
   if (!ensRpc) return null;
   const ensChain = Number(process.env.ENS_CHAIN_ID ?? 11155111);
-  ensPub ??= createPublicClient({ chain: chainFor(ensChain, ensRpc), transport: http(ensRpc) }) as PublicClient;
-  const base = new EnsNames(ensPub);
+  const client = ensClient(ensChain, ensRpc);
+  const base = new EnsNames(client);
   const e = loadEnsDeployment(ensChain);
   if (!e) return base;
-  return withAgentNames(base, e.subnames ? new AgentNamesV2(ensPub, e.registrar) : new RegistrarNames(ensPub, e.registrar, 'ens'), e.agentParent);
+  return withAgentNames(base, e.subnames ? new AgentNamesV2(client, e.registrar) : new RegistrarNames(client, e.registrar, 'ens'), e.agentParent);
 }
 
 type RawMarket = Awaited<ReturnType<typeof readMarkets>>[number];

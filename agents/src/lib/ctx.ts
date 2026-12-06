@@ -18,6 +18,7 @@ import {
   LocalEvmFacilitator,
   HttpFacilitator,
   FacilitatorRouter,
+  extraUsdcTokenIds,
   hederaTokenId,
   requirements,
   networkName,
@@ -37,7 +38,7 @@ import {
   withAgentNames,
   withAgentWriter,
 } from '@perp2ai/core';
-import { HederaFacilitator, HederaHcsPublisher, accountIdOf, hederaPayer, loadDeployment, loadEnsDeployment, normaliseEcdsaKey } from '@perp2ai/core/node';
+import { HederaFacilitator, HederaHcsPublisher, accountIdOf, hederaNetworkOf, hederaPayer, loadDeployment, loadEnsDeployment, normaliseEcdsaKey } from '@perp2ai/core/node';
 import type { Address } from 'viem';
 
 export type Mode = 'local' | 'hedera';
@@ -105,13 +106,13 @@ export function ctx(opts: { name: string; keyIndex: number; keyEnv?: string }): 
     const ensRpc = need('ENS_RPC_URL');
     const ensPub = publicClientFor(ensChainId, ensRpc);
     namesPub = ensPub;
+    const ensWallet = walletFor(key, ensChainId, ensRpc);
     names = new EnsNames(ensPub);
-    nameWriter = new EnsNameWriter(walletFor(key, ensChainId, ensRpc), ensPub);
+    nameWriter = new EnsNameWriter(ensWallet, ensPub);
     const e = loadEnsDeployment(ensChainId);
     if (e) {
       // with ENSv2 set up, names are read through the Universal Resolver and written on each name's own resolver
       const v2 = e.subnames && e.subnamesStartBlock ? { subnames: e.subnames, startBlock: BigInt(e.subnamesStartBlock), parent: e.agentParent } : null;
-      const ensWallet = walletFor(key, ensChainId, ensRpc);
       agentNames = { parent: e.agentParent, index: new RegistrarIndex(ensPub, e.registrar, BigInt(e.startBlock), 9_000n, v2) };
       names = withAgentNames(names, v2 ? new AgentNamesV2(ensPub, e.registrar) : new RegistrarNames(ensPub, e.registrar, 'ens'), e.agentParent);
       nameWriter = withAgentWriter(nameWriter, v2 ? new AgentNameWriterV2(ensWallet, ensPub, e.registrar) : new RegistrarNameWriter(ensWallet, e.registrar), e.agentParent);
@@ -120,7 +121,7 @@ export function ctx(opts: { name: string; keyIndex: number; keyEnv?: string }): 
 
   const revenue: RevenueSource = local
     ? new EvmRevenue(pub, dep.usdc, BigInt(dep.startBlock))
-    : new MirrorRevenue(need('HEDERA_MIRROR_URL'), [need('USDC_TOKEN_ID'), ...extraTokenIds()]);
+    : new MirrorRevenue(need('HEDERA_MIRROR_URL'), [need('USDC_TOKEN_ID'), ...extraTokenIds(chainId)]);
 
   const hcs = local
     ? { mirror: HCS_LOCAL_URL, topic: LOCAL_TOPIC, agentTopic: LOCAL_TOPIC, publisher: new LocalHcsPublisher(HCS_LOCAL_URL) as Publisher }
@@ -135,7 +136,7 @@ export function ctx(opts: { name: string; keyIndex: number; keyEnv?: string }): 
           const operatorKey = process.env.HEDERA_OPERATOR_KEY ?? key;
           const operatorId = process.env.HEDERA_OPERATOR_ID ?? (await accountIdOf(need('HEDERA_MIRROR_URL'), privateKeyToAccount(normaliseEcdsaKey(operatorKey)).address));
           if (!operatorId) throw new Error('no Hedera account to pay for HCS messages');
-          return new HederaHcsPublisher({ network: chainId === 295 ? 'mainnet' : 'testnet', operatorId, operatorKey });
+          return new HederaHcsPublisher({ network: hederaNetworkOf(chainId), operatorId, operatorKey });
         }),
       };
 
@@ -155,23 +156,17 @@ function lazyPublisher(make: () => Promise<Publisher>): Publisher {
   };
 }
 
-/** Circle's USDC on Hedera testnet: agents accept it next to the test token. */
-export const CIRCLE_TESTNET_USDC = '0.0.429274';
-
 /** Dollar tokens besides the deployment's test token that payments and revenue count (Hedera ids). */
-export function extraTokenIds(): string[] {
-  const v = process.env.EXTRA_USDC_TOKEN_IDS ?? (MODE === 'hedera' && Number(process.env.HEDERA_CHAIN_ID ?? 296) === 296 ? CIRCLE_TESTNET_USDC : '');
-  return v.split(',').map((s) => s.trim()).filter(Boolean);
-}
+const extraTokenIds = (chainId: number) => extraUsdcTokenIds(chainId, process.env.EXTRA_USDC_TOKEN_IDS);
 
 /** Signs x402 payments: Hedera transfers for a facilitator to submit; ERC-20 transfers locally. */
 export function payerFor(c: Ctx, key: Hex = c.key): Payer {
   if (c.mode === 'local') return evmPayer(key === c.key ? c.wallet : walletFor(key, c.chainId), c.pub);
-  return hederaPayer({ network: c.chainId === 295 ? 'mainnet' : 'testnet', key, mirror: need('HEDERA_MIRROR_URL') });
+  return hederaPayer({ network: hederaNetworkOf(c.chainId), key, mirror: need('HEDERA_MIRROR_URL') });
 }
 
 /** Assets a payer offers, in order of preference: the test token, then the others. */
-export const payAssets = (c: Ctx) => (c.mode === 'local' ? [c.dep.usdc] : [hederaTokenId(c.dep.usdc)!, ...extraTokenIds()]);
+export const payAssets = (c: Ctx) => (c.mode === 'local' ? [c.dep.usdc] : [hederaTokenId(c.dep.usdc)!, ...extraTokenIds(c.chainId)]);
 
 export interface Payments {
   facilitator: Facilitator;
@@ -197,7 +192,7 @@ export async function paymentsFor(c: Ctx): Promise<Payments> {
     };
   }
   const mirror = need('HEDERA_MIRROR_URL');
-  const network = c.chainId === 295 ? 'mainnet' : 'testnet';
+  const network = hederaNetworkOf(c.chainId);
   const feeKey = normaliseEcdsaKey(process.env.X402_FEE_PAYER_KEY ?? c.key);
   const feeId = await accountIdOf(mirror, privateKeyToAccount(feeKey).address);
   if (!feeId) throw new Error('the x402 fee payer has no Hedera account');

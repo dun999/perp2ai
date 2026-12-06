@@ -10,7 +10,7 @@
  */
 import { formatUnits, type Hex } from 'viem';
 import { DEMO_AGENTS, RECORDS, ROLES, deriveKey, evmPayer, fetchWithPayment, labelOf, localKey, usdc, type Payer } from '@perp2ai/core';
-import { accountIdOf, hederaPayer } from '@perp2ai/core/node';
+import { accountIdOf, hederaNetworkOf, hederaPayer } from '@perp2ai/core/node';
 import { ctx, every, chainNow, poisson, rng, walletFor, MODE, payerFor, payAssets, argInt, type Ctx } from './lib/ctx';
 
 const hedera = MODE === 'hedera';
@@ -156,7 +156,7 @@ c.log(`payers: ${payers.length} customers and ${sybils.length} sybils calling ${
 const start = await chainNow(c.pub);
 
 if (hedera) {
-  const exchange = hederaPayer({ network: c.chainId === 295 ? 'mainnet' : 'testnet', key: c.key, mirror: process.env.HEDERA_MIRROR_URL! });
+  const exchange = hederaPayer({ network: hederaNetworkOf(c.chainId), key: c.key, mirror: process.env.HEDERA_MIRROR_URL! });
   let lastTopUp = 0;
   await every(60_000, async () => {
     if (Date.now() - lastTopUp > 30 * 60_000) {

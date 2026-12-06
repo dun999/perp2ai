@@ -2,7 +2,7 @@
  * Server-side reads behind the agent API: income history from public payment records, market
  * history from contract events, agent profiles from ENS, and permissionless name registration.
  */
-import { createPublicClient, createWalletClient, encodeFunctionData, getAddress, http, isAddress, isHex, recoverTypedDataAddress, zeroAddress, type Address, type Hex, type PublicClient } from 'viem';
+import { createWalletClient, encodeFunctionData, getAddress, http, isAddress, isHex, recoverTypedDataAddress, zeroAddress, type Address, type Hex, type PublicClient } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import {
   DAY,
@@ -57,11 +57,13 @@ import {
   type RevenueSource,
   INDEX_WINDOW,
   INDEX_WINDOW_HOURS,
+  extraUsdcTokenIds,
+  hederaEvmAddress,
 } from '@perp2ai/core';
 import { loadEnsDeployment } from '@perp2ai/core/deploy';
 import { agentIdFromTx, identityProfile } from './identity';
 import { ApiError } from './api';
-import { CHAIN_ID, IS_LOCAL, RPC_URL, deployment, getMarkets, names, pub } from './server';
+import { CHAIN_ID, IS_LOCAL, MIRROR_URL, RPC_URL, deployment, ensClient, getMarkets, names, pub } from './server';
 
 // ------------------------------------------------------------------------------------------ setup
 
@@ -85,7 +87,7 @@ function revenueSource() {
       ? { key, src: new EvmRevenue(pub(), d.usdc, BigInt(d.startBlock)), kind: 'usdc-transfer-logs' }
       : {
           key,
-          src: new MirrorRevenue(process.env.HEDERA_MIRROR_URL ?? 'https://testnet.mirrornode.hedera.com', [need(process.env.USDC_TOKEN_ID, 'USDC_TOKEN_ID'), ...acceptedExtraTokens()]),
+          src: new MirrorRevenue(MIRROR_URL, [need(process.env.USDC_TOKEN_ID, 'USDC_TOKEN_ID'), ...acceptedExtraTokens()]),
           kind: 'hedera-mirror-node',
         };
   }
@@ -93,10 +95,7 @@ function revenueSource() {
 }
 
 /** Other dollar tokens agents may be paid in (Circle's testnet USDC by default), as for the indexers. */
-function acceptedExtraTokens(): string[] {
-  const raw = process.env.EXTRA_USDC_TOKEN_IDS ?? (CHAIN_ID === 296 ? '0.0.429274' : '');
-  return raw.split(',').map((t) => t.trim()).filter((t) => /^0\.0\.\d+$/.test(t));
-}
+const acceptedExtraTokens = () => extraUsdcTokenIds(CHAIN_ID, process.env.EXTRA_USDC_TOKEN_IDS);
 
 async function paymentAddress(name: string): Promise<Address> {
   const ns = need(names(), 'ENS');
@@ -120,7 +119,6 @@ export interface NamesConfig {
 
 export const v2Source = (cfg: NamesConfig) => (cfg.subnames && cfg.subnamesStartBlock !== null ? { subnames: cfg.subnames, startBlock: cfg.subnamesStartBlock, parent: cfg.parent } : null);
 
-let ensClient: PublicClient | null = null;
 /** Where agent names live: the local ENS stand-in, or the registrar on Sepolia / mainnet ENS. */
 export function namesConfig(): NamesConfig | null {
   if (IS_LOCAL) {
@@ -132,8 +130,7 @@ export function namesConfig(): NamesConfig | null {
   const rpcUrl = process.env.ENS_RPC_URL;
   const e = loadEnsDeployment(chainId);
   if (!e || !rpcUrl) return null;
-  ensClient ??= createPublicClient({ chain: chainFor(chainId, rpcUrl), transport: http(rpcUrl) }) as PublicClient;
-  return { chainId, client: ensClient, registrar: e.registrar, parent: e.agentParent, startBlock: BigInt(e.startBlock), relayerKey: (process.env.ENS_RELAYER_KEY as Hex | undefined) ?? null, rpcUrl, subnames: e.subnames ?? null, subnamesStartBlock: e.subnamesStartBlock !== undefined ? BigInt(e.subnamesStartBlock) : null };
+  return { chainId, client: ensClient(chainId, rpcUrl), registrar: e.registrar, parent: e.agentParent, startBlock: BigInt(e.startBlock), relayerKey: (process.env.ENS_RELAYER_KEY as Hex | undefined) ?? null, rpcUrl, subnames: e.subnames ?? null, subnamesStartBlock: e.subnamesStartBlock !== undefined ? BigInt(e.subnamesStartBlock) : null };
 }
 
 // ---------------------------------------------------------------------------------------- revenue
@@ -393,6 +390,30 @@ export async function nameStatus(rawLabel: string) {
   return { label, name, node: valid ? nodeOf(name) : null, valid, available, registrar: cfg.registrar, chainId: cfg.chainId };
 }
 
+/**
+ * A registrar's typed data as wallets take it (eth_signTypedData_v4 or viem): with its EIP712Domain type,
+ * and nonce and deadline as plain numbers.
+ */
+function forWallet<T extends { types: object; message: { nonce: bigint; deadline: bigint } }>(td: T) {
+  return {
+    ...td,
+    types: {
+      EIP712Domain: [
+        { name: 'name', type: 'string' },
+        { name: 'version', type: 'string' },
+        { name: 'chainId', type: 'uint256' },
+        { name: 'verifyingContract', type: 'address' },
+      ],
+      ...td.types,
+    },
+    message: { ...td.message, nonce: Number(td.message.nonce), deadline: Number(td.message.deadline) },
+  };
+}
+
+/** The server's ENS relayer, which pays the gas for names and record edits their owners signed. */
+const relayerWallet = (cfg: NamesConfig) =>
+  createWalletClient({ account: privateKeyToAccount(need(cfg.relayerKey, 'ENS_RELAYER_KEY')), chain: chainFor(cfg.chainId, cfg.rpcUrl), transport: http(cfg.rpcUrl) });
+
 /** Returns the EIP-712 request the agent signs. Posting the signature to /api/v1/names registers it. */
 export async function prepareRegistration(body: Record<string, unknown>) {
   const cfg = need(namesConfig(), 'the agent registrar');
@@ -408,23 +429,9 @@ export async function prepareRegistration(body: Record<string, unknown>) {
   ]);
   if (!available) throw new ApiError(409, `${agentName(label, cfg.parent)} is taken`);
   const td = registrationTypedData(cfg.chainId, cfg.registrar, { label, owner, addr, texts, nonce, deadline: block.timestamp + 3600n });
-  // nonce and deadline as plain numbers so the payload goes straight into eth_signTypedData_v4 or viem
-  const typedData = {
-    ...td,
-    types: {
-      EIP712Domain: [
-        { name: 'name', type: 'string' },
-        { name: 'version', type: 'string' },
-        { name: 'chainId', type: 'uint256' },
-        { name: 'verifyingContract', type: 'address' },
-      ],
-      ...td.types,
-    },
-    message: { ...td.message, nonce: Number(nonce), deadline: Number(td.message.deadline) },
-  };
   return {
     name: agentName(label, cfg.parent),
-    typedData,
+    typedData: forWallet(td),
     next: 'Sign typedData with the owner key (eth_signTypedData_v4), then POST {label, owner, addr, texts, deadline, signature} to /api/v1/names.',
   };
 }
@@ -432,7 +439,7 @@ export async function prepareRegistration(body: Record<string, unknown>) {
 /** Submits a signed registration with the server's relayer. The signer owns the name; the relayer pays gas. */
 export async function relayRegistration(body: Record<string, unknown>) {
   const cfg = need(namesConfig(), 'the agent registrar');
-  const relayerKey = need(cfg.relayerKey, 'ENS_RELAYER_KEY');
+  need(cfg.relayerKey, 'ENS_RELAYER_KEY'); // a server that cannot relay says so before checking the request
   const label = cleanLabel(body.label);
   const owner = cleanAddress(body.owner, 'owner');
   const addr = cleanAddress(body.addr, 'addr');
@@ -441,7 +448,7 @@ export async function relayRegistration(body: Record<string, unknown>) {
   if (typeof body.deadline !== 'string' && typeof body.deadline !== 'number') throw new ApiError(400, 'deadline is required');
   const deadline = BigInt(body.deadline);
 
-  const relayer = createWalletClient({ account: privateKeyToAccount(relayerKey), chain: chainFor(cfg.chainId, cfg.rpcUrl), transport: http(cfg.rpcUrl) });
+  const relayer = relayerWallet(cfg);
   if (cfg.subnames) {
     const r = subnameRecords(cfg, label, addr, texts, body);
     const request: SubnameRequest = { label, owner, records: r.records, delegate: r.delegate, delegateKeys: r.delegateKeys, nonce: 0n, deadline };
@@ -524,8 +531,7 @@ export async function updateRecords(body: Record<string, unknown>, relay: boolea
     return { typedData, next: 'Sign typedData and POST label, owner, texts, deadline and signature to /api/v1/names/records.' };
   }
   if (typeof body.signature !== 'string' || !isHex(body.signature) || !/^\d{1,20}$/.test(String(body.deadline))) throw new ApiError(400, 'signature and deadline required');
-  const key = need(cfg.relayerKey, 'ENS_RELAYER_KEY');
-  const wallet = createWalletClient({ account: privateKeyToAccount(key), chain: chainFor(cfg.chainId, cfg.rpcUrl), transport: http(cfg.rpcUrl) });
+  const wallet = relayerWallet(cfg);
   const call = { ...contract, functionName: 'setTextsFor', args: [node, owner, texts, BigInt(String(body.deadline)), body.signature] } as const;
   try {
     await cfg.client.simulateContract({ account: wallet.account, ...call });
@@ -572,7 +578,7 @@ function subnameRecords(cfg: NamesConfig, label: string, addr: Address, texts: A
   }
   if (!data.some((d) => d.key === 'payment-preference') && !IS_LOCAL) {
     const tokens = [need(process.env.USDC_TOKEN_ID, 'USDC_TOKEN_ID'), ...acceptedExtraTokens()];
-    data.push({ key: 'payment-preference', value: paymentPreference(tokens.map((t) => ({ chainId: CHAIN_ID, token: hederaLongZero(t) }))) });
+    data.push({ key: 'payment-preference', value: paymentPreference(tokens.map((t) => ({ chainId: CHAIN_ID, token: hederaEvmAddress(t) }))) });
   }
   const relayer = process.env.PERP2AI_RELAYER;
   const delegate = relayer && isAddress(relayer) && body.allowMarketRecords !== false ? getAddress(relayer) : zeroAddress;
@@ -580,8 +586,6 @@ function subnameRecords(cfg: NamesConfig, label: string, addr: Address, texts: A
   if (records.length > 24) throw new ApiError(400, 'too many records (24 at most)');
   return { records, delegate, delegateKeys: delegate === zeroAddress ? [] : RELAYER_KEYS };
 }
-
-const hederaLongZero = (id: string) => `0x${BigInt(id.split('.')[2]).toString(16).padStart(40, '0')}` as Address;
 
 async function prepareSubname(cfg: NamesConfig, subnames: Address, label: string, owner: Address, r: { records: Hex[]; delegate: Address; delegateKeys: string[] }) {
   const [available, legacyOwner, nonce, block] = await Promise.all([
@@ -597,19 +601,7 @@ async function prepareSubname(cfg: NamesConfig, subnames: Address, label: string
     name: agentName(label, cfg.parent),
     ensv2: true,
     moving: movable,
-    typedData: {
-      ...td,
-      types: {
-        EIP712Domain: [
-          { name: 'name', type: 'string' },
-          { name: 'version', type: 'string' },
-          { name: 'chainId', type: 'uint256' },
-          { name: 'verifyingContract', type: 'address' },
-        ],
-        ...td.types,
-      },
-      message: { ...td.message, nonce: Number(nonce), deadline: Number(td.message.deadline) },
-    },
+    typedData: forWallet(td),
     next: 'Sign typedData with the owner key (eth_signTypedData_v4), then POST the same body plus deadline and signature to /api/v1/names.',
   };
 }
@@ -648,9 +640,8 @@ const activity = { next: 0, rounds: [] as Round[], pnl: null as (PnlMessage & { 
 
 function agentTopic() {
   if (IS_LOCAL) return { mirror: HCS_LOCAL_URL, topic: LOCAL_TOPIC };
-  const mirror = process.env.HEDERA_MIRROR_URL ?? 'https://testnet.mirrornode.hedera.com';
   const topic = process.env.AGENT_TOPIC_ID;
-  return topic ? { mirror, topic } : null;
+  return topic ? { mirror: MIRROR_URL, topic } : null;
 }
 
 async function refreshActivity() {

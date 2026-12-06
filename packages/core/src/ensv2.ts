@@ -5,7 +5,6 @@ import {
   encodeFunctionData,
   getAddress,
   hexToBytes,
-  isHex,
   keccak256,
   namehash,
   parseAbi,
@@ -84,7 +83,6 @@ export const ENS_V2 = {
   11155111: { universalResolver: '0xeEeEEEeE14D718C2B47D9923Deab1335E144EeEe' as Address, rootRegistry: '0xB458D6a3a77919449d03e7A6903C26827c1eC43f' as Address },
 } as Record<number, { universalResolver: Address; rootRegistry: Address }>;
 
-export const TEXT_ROLE = 1n << 4n;
 /** Records Perp2AI's relayer may write on a sponsored listing: the market's latest index and mark. */
 export const RELAYER_KEYS = [RECORDS.index, RECORDS.mark];
 
@@ -360,16 +358,3 @@ export async function ensV2Owner(pub: PublicClient, name: string): Promise<Addre
   }
   return null;
 }
-
-/** True when `resolver` is an ENSv2 PermissionedResolver (it takes the name as DNS bytes). */
-export async function isPermissionedResolver(pub: PublicClient, resolver: Address) {
-  // IPermissionedResolver is not in older resolvers; test by calling a v2-only view
-  try {
-    await pub.readContract({ address: resolver, abi: permissionedResolverAbi, functionName: 'hasRootRoles', args: [0n, resolver] });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export const isHexValue = (v: unknown): v is Hex => typeof v === 'string' && isHex(v);

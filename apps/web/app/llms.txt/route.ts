@@ -1,4 +1,4 @@
-import { perpMarketAbi } from '@perp2ai/core';
+import { extraUsdcTokenIds, perpMarketAbi } from '@perp2ai/core';
 import { tradingExample } from '@/lib/trading-docs';
 import { namesConfig } from '@/lib/agents';
 import { CHAIN_ID, deployment, pub } from '@/lib/server';
@@ -23,7 +23,7 @@ export async function GET() {
   const cfg = namesConfig();
   const parent = cfg?.parent ?? 'perp2ai.eth';
   const v2 = cfg?.subnames ?? null;
-  const tokens = [process.env.USDC_TOKEN_ID, ...(process.env.EXTRA_USDC_TOKEN_IDS ?? (CHAIN_ID === 296 ? '0.0.429274' : '')).split(',')].map((t) => t?.trim()).filter(Boolean);
+  const tokens = [process.env.USDC_TOKEN_ID?.trim(), ...extraUsdcTokenIds(CHAIN_ID, process.env.EXTRA_USDC_TOKEN_IDS)].filter(Boolean);
   const r = await listingRules();
   const network = CHAIN_ID === 296 ? 'Hedera testnet' : CHAIN_ID === 295 ? 'Hedera mainnet' : 'a local test chain';
   const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;

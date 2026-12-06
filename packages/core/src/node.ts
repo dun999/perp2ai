@@ -1,12 +1,14 @@
 export { deploymentsDir, loadDeployment, loadEnsDeployment } from './deploy';
 import { AccountId, Client, Hbar, PrivateKey, PublicKey, TokenId, TopicMessageSubmitTransaction, Transaction, TransactionId, TransferTransaction } from '@hashgraph/sdk';
-import { getAddress } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import type { Address, Hex } from 'viem';
 import type { Publisher } from './consensus';
 import { hederaTokenId, type Facilitator, type Payer, type PaymentPayload, type PaymentRequirements, type SettleResponse, type VerifyResponse } from './x402';
 
 export type HederaNetwork = 'testnet' | 'mainnet';
+
+/** Hedera network of an EVM chain id: 295 is mainnet, anything else (296) testnet. */
+export const hederaNetworkOf = (chainId: number): HederaNetwork => (chainId === 295 ? 'mainnet' : 'testnet');
 
 /** An ECDSA key as 0x-prefixed 32-byte hex, from raw hex or DER (what the Hedera portal shows). */
 export function normaliseEcdsaKey(key: string): Hex {

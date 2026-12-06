@@ -123,14 +123,19 @@ export function hederaEvmAddress(id: string): Address {
   return getAddress(`0x${n.toString(16).padStart(40, '0')}`);
 }
 
-/** The x402 asset id: 0.0.n for an HTS token on Hedera, the ERC-20 address elsewhere. */
-export const assetId = (network: string, address: string) =>
-  network.startsWith('hedera:') ? (hederaTokenId(address) ?? address) : getAddress(address);
+/** Circle's USDC on Hedera testnet, accepted next to the deployment's test token. */
+export const CIRCLE_TESTNET_USDC = '0.0.429274';
+
+/**
+ * Dollar tokens besides the deployment's own that payments and revenue count, as Hedera ids, from the
+ * comma-separated EXTRA_USDC_TOKEN_IDS setting; unset on Hedera testnet, Circle's USDC.
+ */
+export function extraUsdcTokenIds(chainId: number, configured: string | undefined): string[] {
+  const raw = configured ?? (chainId === 296 ? CIRCLE_TESTNET_USDC : '');
+  return raw.split(',').map((t) => t.trim()).filter((t) => /^0\.0\.\d+$/.test(t));
+}
 
 const sameAsset = (a: string, b: string) => a.toLowerCase() === b.toLowerCase() || hederaTokenId(a) === b || hederaTokenId(b) === a;
-
-/** 0.0.123@1700000000.000000001 → 0.0.123-1700000000-000000001, the mirror node's form. */
-export const mirrorTxId = (id: string) => id.replace('@', '-').replace(/\.(\d+)$/, '-$1');
 
 export function requirements(o: {
   price: bigint;

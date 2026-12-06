@@ -485,7 +485,7 @@ const bodyOf = async (req: Request): Promise<Record<string, unknown>> => {
   }
 };
 
-async function httpRun(req: Request, label: string, l: Live) {
+async function httpRun(req: Request, l: Live) {
   const url = new URL(req.url);
   const body = { ...Object.fromEntries(url.searchParams), ...(req.method === 'POST' ? await bodyOf(req) : {}) };
   const prep = prepare(l, body);
@@ -511,7 +511,7 @@ const rpcError = (id: unknown, code: number, message: string) => json({ jsonrpc:
 const toolError = (id: unknown, message: string, structured?: unknown) =>
   rpc(id, { isError: true, content: [{ type: 'text', text: structured ? JSON.stringify(structured) : message }], ...(structured ? { structuredContent: structured } : {}) });
 
-async function mcp(req: Request, label: string, l: Live) {
+async function mcp(req: Request, l: Live) {
   if (req.method !== 'POST') return json({ error: 'POST JSON-RPC to this endpoint' }, 405);
   let msg: { id?: unknown; method?: string; params?: { name?: string; arguments?: Record<string, unknown>; _meta?: Record<string, unknown>; protocolVersion?: string } };
   try {
@@ -578,8 +578,8 @@ serve(port, async (req) => {
   if (!l || !label) return json({ error: 'not found' }, 404);
   if (req.method === 'GET' && rest === '/') return json(await describe(label, l));
   if (req.method === 'GET' && rest === '/stats') return json(stats(l));
-  if (rest === '/mcp') return mcp(req, label, l);
-  if (rest === '/v1/run') return httpRun(req, label, l);
+  if (rest === '/mcp') return mcp(req, l);
+  if (rest === '/v1/run') return httpRun(req, l);
   return json({ error: 'not found' }, 404);
 });
 

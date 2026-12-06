@@ -17,11 +17,11 @@ import { AccountId, Client, Hbar, PrivateKey, TokenAssociateTransaction, TokenCr
 import { createPublicClient, createWalletClient, formatEther, http, parseEther, type Address, type Hex } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { sepolia } from 'viem/chains';
-import { DEMO_AGENTS, DEMO_MAKERS, deriveKey, labelOf, usdc } from '@perp2ai/core';
-import { accountIdOf, deploymentsDir, hederaPayer, normaliseEcdsaKey } from '@perp2ai/core/node';
+import { DEMO_AGENTS, DEMO_MAKERS, deriveKey, hederaEvmAddress, labelOf, usdc } from '@perp2ai/core';
+import { accountIdOf, deploymentsDir, hederaNetworkOf, hederaPayer, normaliseEcdsaKey } from '@perp2ai/core/node';
 
 const CHAIN_ID = Number(process.env.HEDERA_CHAIN_ID ?? 296);
-const network = CHAIN_ID === 295 ? 'mainnet' : 'testnet';
+const network = hederaNetworkOf(CHAIN_ID);
 const MIRROR = process.env.HEDERA_MIRROR_URL ?? 'https://testnet.mirrornode.hedera.com';
 const root = join(deploymentsDir(), '..');
 const statePath = join(deploymentsDir(), `accounts-${CHAIN_ID}.json`);
@@ -86,7 +86,6 @@ interface State {
 const state: State = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : { chainId: CHAIN_ID, accounts: {} };
 const save = () => writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n');
 
-const longZero = (id: string) => `0x${BigInt(id.split('.')[2]).toString(16).padStart(40, '0')}` as Address;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function mirrorAccount(address: string) {
@@ -126,7 +125,7 @@ if (!state.token) {
     .setTokenMemo('Perp2AI testnet money: not real USDC')
     .execute(client);
   const id = (await resp.getReceipt(client)).tokenId!.toString();
-  state.token = { id, address: longZero(id), name, symbol };
+  state.token = { id, address: hederaEvmAddress(id).toLowerCase() as Address, name, symbol };
   save();
   console.log(`token ${symbol} ${id} (${state.token.address})`);
 }

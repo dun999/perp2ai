@@ -1,9 +1,9 @@
 import { createWalletClient, formatUnits, http, isAddress, parseEther } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { ROLES, chainFor, localKey, mockUsdcAbi, usdc } from '@perp2ai/core';
-import { hederaPayer } from '@perp2ai/core/node';
+import { hederaNetworkOf, hederaPayer } from '@perp2ai/core/node';
 import { ApiError, handle, rateLimit } from '@/lib/api';
-import { CHAIN_ID, IS_LOCAL, RPC_URL, deployment, pub } from '@/lib/server';
+import { CHAIN_ID, IS_LOCAL, MIRROR_URL, RPC_URL, deployment, pub } from '@/lib/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
     day.count++;
 
     const amount = usdc(Number(process.env.FAUCET_USD ?? 1000));
-    const faucet = hederaPayer({ network: CHAIN_ID === 295 ? 'mainnet' : 'testnet', key, mirror: process.env.HEDERA_MIRROR_URL ?? 'https://testnet.mirrornode.hedera.com' });
+    const faucet = hederaPayer({ network: hederaNetworkOf(CHAIN_ID), key, mirror: MIRROR_URL });
     try {
       const tx = await faucet.pay(address, d.usdc, amount);
       return { ok: true, amount: amount.toString(), tx, message: `Sent ${Number(formatUnits(amount, 6)).toLocaleString('en-US')} test USDC` };
