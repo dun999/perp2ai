@@ -15,8 +15,7 @@ import {
   indexHistory,
   mockUsdcAbi,
   perpMarketAbi,
-  usdc,
-} from '@perp2ai/core';
+  usdc, MAX_ALLOWANCE,} from '@perp2ai/core';
 import { argInt, ctx, every, pace, payerFor, revertReason, rng } from './lib/ctx';
 
 const n = argInt('TRADER', 0);
@@ -33,7 +32,7 @@ async function ensureCollateral(id: `0x${string}`, index: bigint) {
   const amount = want - (acct.collateral > 0n ? acct.collateral : 0n);
   const allowance = await c.pub.readContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [me, c.dep.perp] });
   if (allowance < amount) {
-    await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, 2n ** 255n] }) });
+    await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, MAX_ALLOWANCE] }) });
   }
   await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'deposit', args: [id, amount] }) });
   c.log(`deposited ${fmtUsd(amount)} margin`);

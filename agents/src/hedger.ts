@@ -3,7 +3,7 @@
  * listing, shorts part of its own revenue (insiders may only short, capped at R), and discloses
  * the hedge in its ENS records.
  */
-import { DEMO_AGENTS, RECORDS, WAD, bestQuote, buyQuotes, discoverMakers, fmtUsd, mockUsdcAbi, nodeOf, perpMarketAbi, usdc } from '@perp2ai/core';
+import { DEMO_AGENTS, RECORDS, WAD, bestQuote, buyQuotes, discoverMakers, fmtUsd, mockUsdcAbi, nodeOf, perpMarketAbi, usdc, MAX_ALLOWANCE } from '@perp2ai/core';
 import { MODE, ctx, every, pace, payerFor, revertReason } from './lib/ctx';
 
 const agent = DEMO_AGENTS.find((a) => a.name === (process.env.HEDGE_AGENT ?? 'summarizer.perp2ai.eth'))!;
@@ -33,7 +33,7 @@ await every(pace(4000, 300_000), async () => {
   }
   const margin = m.index / 2n;
   if (acct.collateral < margin / 2n) {
-    await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, 2n ** 255n] }) });
+    await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, MAX_ALLOWANCE] }) });
     await c.pub.waitForTransactionReceipt({ hash: await c.wallet.writeContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'deposit', args: [id, margin] }) });
   }
   const size = target - acct.size;

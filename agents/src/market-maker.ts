@@ -19,8 +19,7 @@ import {
   mockUsdcAbi,
   fmtUsd,
   type Quote,
-  type QuoteResponse,
-} from '@perp2ai/core';
+  type QuoteResponse, MAX_ALLOWANCE,} from '@perp2ai/core';
 import { argInt, chainNow, ctx, every, pace, paymentTimeout, verifierFor, TOKEN_NAME } from './lib/ctx';
 import { json, serve, x402 } from './lib/http';
 
@@ -55,7 +54,7 @@ async function ensureCollateral() {
     const allowance = await c.pub.readContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'allowance', args: [me, c.dep.perp] });
     if (allowance < amount) {
       await c.pub.waitForTransactionReceipt({
-        hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, 2n ** 255n] }),
+        hash: await c.wallet.writeContract({ address: c.dep.usdc, abi: mockUsdcAbi, functionName: 'approve', args: [c.dep.perp, MAX_ALLOWANCE] }),
       });
     }
     await c.pub.waitForTransactionReceipt({

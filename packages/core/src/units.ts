@@ -1,6 +1,8 @@
 export const USDC_DECIMALS = 6;
 export const USDC = 1_000_000n;
 export const WAD = 10n ** 18n;
+/** Largest token allowance Hedera accepts: native (HTS) token amounts are 64-bit. */
+export const MAX_ALLOWANCE = 2n ** 63n - 1n;
 export const HOUR = 3600;
 export const DAY = 86_400;
 
