@@ -1,6 +1,6 @@
 /**
- * Indexer agent. Report outside revenue when payments arrive or leave the index window.
- * Quiet agents get a heartbeat in a shared time bucket.
+ * Indexer agent. Report outside revenue when payments arrive or leave the index window, at most once
+ * per shared report bucket (INDEX_REPORT_MIN). Quiet agents get a heartbeat in a shared time bucket.
  * Several independent indexers run; the oracle keeps the median.
  */
 import { zeroAddress, type Address } from 'viem';
@@ -44,6 +44,9 @@ if (![pollSec, heartbeatSec].every((v) => Number.isSafeInteger(v) && v > 0) || h
   throw new Error('Index intervals must be positive seconds and the heartbeat must cover at least one epoch');
 }
 const heartbeatEpochs = Math.floor(heartbeatSec / epochSec);
+// new payments wait for the next shared report bucket, so all indexers sign the same epoch and post less HCS (HBAR)
+const reportEpochs = Math.max(1, Math.round((argInt('INDEX_REPORT_MIN', 1) * 60) / epochSec));
+if (!Number.isSafeInteger(reportEpochs)) throw new Error('INDEX_REPORT_MIN must be a positive number of minutes');
 const extra = (process.env.AGENTS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
 /**
@@ -124,6 +127,7 @@ async function indexOne(name: string, head: { number: bigint; timestamp: bigint 
   const last = state.last;
   if (last && last.epoch >= BigInt(epoch)) return;
   const heartbeat = !last || Math.floor(Number(last.epoch) / heartbeatEpochs) < Math.floor(epoch / heartbeatEpochs);
+  if (!heartbeat && epoch % reportEpochs !== 0) return;
   if (!state.dirty && !heartbeat && last) {
     if (!state.checkQuorum) return;
     // A payment near a bucket boundary can split the votes. Rejoin in the next
