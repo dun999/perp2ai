@@ -377,6 +377,20 @@ h3 {
   color: var(--bg);
 }
 
+.appbar-deposit {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: var(--r);
+  background: var(--accent);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.appbar-deposit:hover {
+  background: var(--accent-hover);
+}
+
 .appbar-connect:hover {
   background: var(--purple-deep);
 }

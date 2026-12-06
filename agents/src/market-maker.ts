@@ -97,13 +97,15 @@ serve(port, async (req) => {
   // refuse before charging when the quote could never settle
   const m = await c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getMarket', args: [market] });
   if (!m.listed) return json({ error: `${marketName} is not listed` }, 404);
-  const [takerAcct, mine] = await Promise.all([
+  const [takerAcct, mine, params] = await Promise.all([
     c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getAccount', args: [market, getAddress(taker)] }),
     c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'getAccount', args: [market, me] }),
+    c.pub.readContract({ address: c.dep.perp, abi: perpMarketAbi, functionName: 'params' }),
   ]);
   const pos = (x: bigint) => (x > 0n ? x : 0n);
   const longOIAfter = m.longOI + pos(takerAcct.size + size) - pos(takerAcct.size) + pos(mine.size - size) - pos(mine.size);
-  if (longOIAfter > m.longOI && longOIAfter > WAD) return json({ error: 'open interest cap reached' }, 409);
+  // the same cap the contract enforces: open interest per side up to oiCapBps of one day's revenue
+  if (longOIAfter > m.longOI && longOIAfter * BPS > WAD * BigInt(params[3])) return json({ error: 'open interest cap reached' }, 409);
 
   const gate = await x402(
     req,

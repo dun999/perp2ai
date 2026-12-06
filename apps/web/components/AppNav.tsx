@@ -13,7 +13,7 @@ const LINKS: { id: Page; href: string; label: string }[] = [
 ];
 
 /** The app's own top bar (markets, listing, agent API). The landing page keeps its marketing menu. */
-export function AppNav({ current }: { current: Page }) {
+export function AppNav({ current, action }: { current: Page; action?: React.ReactNode }) {
   return (
     <header className="appbar">
       <Link className="appbar-logo" href="/" aria-label="Perp2AI home">
@@ -29,6 +29,7 @@ export function AppNav({ current }: { current: Page }) {
       </nav>
       <div className="appbar-right">
         <Network />
+        {action}
         <Account />
       </div>
     </header>

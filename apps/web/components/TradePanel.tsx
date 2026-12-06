@@ -76,19 +76,18 @@ const amt = (n: number) => `${n.toLocaleString('en-US', { minimumFractionDigits:
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 /** Deposit or withdraw margin for one market, in a floating card. Balances come from the wallet and the market. */
-function TransferCard({ market, acct, pos, start, onClose, onDone }: {
+function TransferCard({ market, acct, onClose, reload }: {
   market: string;
-  acct: Account;
-  pos: Account['markets'][number] | null;
-  start: 'deposit' | 'withdraw';
+  acct: Account | null;
   onClose: () => void;
-  onDone: (text: string) => void;
+  reload: () => void;
 }) {
   const w = useWallet();
-  const [mode, setMode] = useState(start);
+  const [mode, setMode] = useState<'deposit' | 'withdraw'>('deposit');
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const pos = acct?.markets.find((p) => p.market === market) ?? null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !busy && onClose();
@@ -108,10 +107,9 @@ function TransferCard({ market, acct, pos, start, onClose, onDone }: {
   const open = !!pos && BigInt(pos.size) !== 0n;
   // with a position open, the margin above what the position needs can leave (2% kept for price moves)
   const free = open ? ((BigInt(pos!.equity) - BigInt(pos!.initialMargin)) * 98n) / 100n : margin;
-  const maxBase = mode === 'deposit' ? BigInt(acct.walletUsdc) : free < 0n ? 0n : free < margin ? free : margin;
-  const max = Number(maxBase) / 1e6;
+  const maxBase = !acct ? null : mode === 'deposit' ? BigInt(acct.walletUsdc) : free < 0n ? 0n : free < margin ? free : margin;
+  const max = maxBase === null ? null : Number(maxBase) / 1e6;
   const n = toBase(amount);
-  const tooMuch = n > maxBase;
 
   const notional = pos ? fromBase(pos.notional) : 0;
   const equity = pos ? fromBase(pos.equity) : 0;
@@ -120,11 +118,12 @@ function TransferCard({ market, acct, pos, start, onClose, onDone }: {
 
   const faucet = async () => {
     setBusy('faucet');
-    setErr(null);
+    setMsg(null);
     try {
-      onDone(await requestFaucet(acct.address));
+      setMsg({ ok: true, text: await requestFaucet(w.address!) });
+      reload();
     } catch (e) {
-      setErr(errText(e));
+      setMsg({ ok: false, text: errText(e) });
     } finally {
       setBusy(null);
     }
@@ -132,8 +131,9 @@ function TransferCard({ market, acct, pos, start, onClose, onDone }: {
 
   const submit = async () => {
     setBusy('send');
-    setErr(null);
+    setMsg(null);
     try {
+      if (n <= 0n) throw new Error('Enter an amount');
       if (mode === 'deposit') {
         const r = await post<{ transactions: Tx[] }>('/tx/deposit', { market, amount: n.toString(), from: w.address });
         for (const tx of r.transactions) await w.send(tx);
@@ -141,17 +141,18 @@ function TransferCard({ market, acct, pos, start, onClose, onDone }: {
         const r = await post<{ transaction: Tx }>('/tx/withdraw', { market, amount: n.toString() });
         await w.send(r.transaction);
       }
-      onDone(`${mode === 'deposit' ? 'Deposited' : 'Withdrew'} ${amt(Number(n) / 1e6)}.`);
-      onClose();
+      setMsg({ ok: true, text: `${mode === 'deposit' ? 'Deposited' : 'Withdrew'} ${amt(Number(n) / 1e6)}.` });
+      setAmount('');
+      reload();
     } catch (e) {
-      setErr(errText(e));
+      setMsg({ ok: false, text: errText(e) });
     } finally {
       setBusy(null);
     }
   };
 
   const tab = (m: 'deposit' | 'withdraw', label: string) => (
-    <button role="tab" aria-selected={mode === m} disabled={!!busy} onClick={() => (setMode(m), setAmount(''), setErr(null))}>
+    <button role="tab" aria-selected={mode === m} disabled={!!busy} onClick={() => (setMode(m), setAmount(''), setMsg(null))}>
       {label}
     </button>
   );
@@ -172,31 +173,32 @@ function TransferCard({ market, acct, pos, start, onClose, onDone }: {
         </div>
 
         <div className={s.tRows}>
-          <div><span>Margin</span><span>{amt(Number(margin) / 1e6)}</span></div>
-          <div><span>{mode === 'deposit' ? 'Deposit from' : 'Withdraw to'}</span><span>{short(acct.address)}</span></div>
+          <div><span>Market</span><span>{market}</span></div>
+          <div><span>Margin</span><span>{acct ? amt(Number(margin) / 1e6) : '…'}</span></div>
+          <div><span>{mode === 'deposit' ? 'Deposit from' : 'Withdraw to'}</span><span>{w.address ? short(w.address) : '…'}</span></div>
           <div>
             <span>{mode === 'deposit' ? 'Available to deposit' : 'Available to withdraw'}</span>
-            <span>{amt(max)}</span>
+            <span>{max === null ? '…' : amt(max)}</span>
           </div>
         </div>
 
         <div className={s.tAmountHead}>
           <span>{mode === 'deposit' ? 'Deposit amount' : 'Withdraw amount'}</span>
-          <button disabled={!!busy || maxBase <= 0n} onClick={() => setAmount((Number(maxBase) / 1e6).toString())}>
-            Max {max.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+          <button disabled={!!busy || !maxBase} onClick={() => maxBase && setAmount((Number(maxBase) / 1e6).toString())}>
+            Max {max === null ? '…' : max.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </button>
         </div>
-        <label className={`${s.tInput} ${tooMuch ? s.tOver : ''}`}>
+        <label className={s.tInput}>
           <span className={s.tToken}>USDC</span>
           <input autoFocus inputMode="decimal" placeholder="0" value={amount} disabled={!!busy}
-            onChange={(e) => (setAmount(e.target.value.replace(/[^\d.]/g, '')), setErr(null))}
+            onChange={(e) => (setAmount(e.target.value.replace(/[^\d.]/g, '')), setMsg(null))}
             aria-label={mode === 'deposit' ? 'Deposit amount in USDC' : 'Withdraw amount in USDC'} />
         </label>
 
-        {(open || (mode === 'deposit' && w.cfg.faucet && max < 100)) && (
+        {(open || (mode === 'deposit' && w.cfg.faucet && max !== null && max < 100)) && (
           <div className={s.tRows}>
-            {open && <div><span>Leverage</span><span>{lev(equity)} → {n > 0n && !tooMuch ? lev(equityAfter) : lev(equity)}</span></div>}
-            {mode === 'deposit' && w.cfg.faucet && max < 100 && (
+            {open && <div><span>Leverage</span><span>{lev(equity)} → {n > 0n ? lev(equityAfter) : lev(equity)}</span></div>}
+            {mode === 'deposit' && w.cfg.faucet && max !== null && max < 100 && (
               <div>
                 <span>Test USDC</span>
                 <button className={s.tLink} disabled={!!busy} onClick={faucet}>{busy === 'faucet' ? 'Sending…' : 'Get test USDC'}</button>
@@ -205,13 +207,38 @@ function TransferCard({ market, acct, pos, start, onClose, onDone }: {
           </div>
         )}
 
-        <button className={`btn block ${s.tGo}`} disabled={!!busy || n <= 0n || tooMuch} onClick={submit}>
-          {busy === 'send' ? 'Confirm in wallet…' : tooMuch ? 'More than available' : mode === 'deposit' ? 'Deposit' : 'Withdraw'}
+        <button className={`btn block ${s.tGo}`} disabled={!!busy} onClick={submit}>
+          {busy === 'send' ? 'Confirm in wallet…' : mode === 'deposit' ? 'Deposit' : 'Withdraw'}
         </button>
-        {err && <p className="msg err">{err}</p>}
+        {msg && <p className={`msg ${msg.ok ? 'ok' : 'err'}`}>{msg.text}</p>}
       </div>
     </div>,
     document.body,
+  );
+}
+
+/** Deposit beside the wallet button in the top bar. Always clickable; it connects the wallet first if needed. */
+export function DepositButton({ market, acct, reload }: { market: string; acct: Account | null; reload: () => void }) {
+  const w = useWallet();
+  const [open, setOpen] = useState(false);
+  const click = async () => {
+    if (!w.address) {
+      try {
+        if (w.cfg.local) w.connectLocal();
+        else await w.connectBrowser();
+      } catch {
+        return;
+      }
+    }
+    setOpen(true);
+  };
+  return (
+    <>
+      <button className="appbar-deposit" onClick={click}>
+        Deposit
+      </button>
+      {open && <TransferCard market={market} acct={acct} onClose={() => setOpen(false)} reload={reload} />}
+    </>
   );
 }
 
@@ -223,7 +250,6 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
   const [withTpsl, setWithTpsl] = useState(false);
   const [tp, setTp] = useState('');
   const [sl, setSl] = useState('');
-  const [transfer, setTransfer] = useState<'deposit' | 'withdraw' | null>(null);
   const [quote, setQuote] = useState<QuoteResult | null>(null);
   const [quoteAt, setQuoteAt] = useState(0);
   const [busy, setBusy] = useState<string | null>(null);
@@ -242,7 +268,6 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
   const pos = acct?.markets.find((p) => p.market === market.name) ?? null;
   const margin = pos ? fromBase(pos.margin) : 0;
   const equity = pos ? fromBase(pos.equity) : 0;
-  const wallet = acct ? fromBase(acct.walletUsdc) : 0;
   const held = pos ? fromBase(pos.notional) : 0;
   const maxSize = Math.max(0, equity * market.maxLeverage * 0.95 - held);
   const sizeUsd = Number(size) || 0;
@@ -286,7 +311,6 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
   const getPrice = () =>
     run('quote', async () => {
       if (sizeUsd <= 0) throw new Error('Enter a size');
-      if (margin <= 0) throw new Error('Deposit first');
       const q = await post<QuoteResult>('/orders/quote', { market: market.name, side, usd: toBase(size).toString(), taker: w.address });
       setQuoteAt(Math.floor(Date.now() / 1000));
       setQuote(q);
@@ -307,10 +331,6 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
       return done;
     });
 
-  const faucet = () => run('faucet', () => requestFaucet(w.address!));
-
-  // one next action at a time: test USDC, then margin, then the order
-  const needFunds = !!w.cfg.faucet && !!acct && wallet <= 0 && margin <= 0;
   // with no confirmed revenue the market has no room for new positions; with a full cap only closing works
   const paused = BigInt(market.index) === 0n;
   const full = market.oiUsed >= 0.999;
@@ -325,34 +345,6 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
         <button className="short" aria-pressed={side === 'short'} onClick={() => (setSide('short'), setQuote(null))}>
           Short
         </button>
-      </div>
-
-      <div className={s.obMargin}>
-        <div className={s.obRow}>
-          <span className={s.tip} data-tip="USDC that backs your position in this market. You can lose up to this amount.">
-            Margin
-          </span>
-          <b>{acct ? usd(margin, 2) : '…'}</b>
-        </div>
-        <div className={s.obRow}>
-          <span>Wallet</span>
-          <span className={s.num}>{acct ? `${usd(wallet, 2)} USDC` : '…'}</span>
-        </div>
-        {needFunds ? (
-          <>
-            <p className={s.obHint}>Step 1: get free test USDC to trade with.</p>
-            <button className="btn block" disabled={!!busy} onClick={faucet}>
-              {busy === 'faucet' ? 'Sending…' : 'Get test USDC'}
-            </button>
-          </>
-        ) : (
-          <>
-            {acct && margin <= 0 && <p className={s.obHint}>Step 2: deposit some USDC as margin. It stays yours and you can withdraw it any time.</p>}
-            <button className={`btn block sm ${s.onGrey}`} disabled={!acct || !!busy} onClick={() => setTransfer('deposit')}>
-              Deposit / Withdraw
-            </button>
-          </>
-        )}
       </div>
 
       <label className={s.obLabel} htmlFor="size">
@@ -389,6 +381,12 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
 
       <div className={s.sum}>
         <div className={s.obRow}>
+          <span className={s.tip} data-tip="Your margin in this market. Add more with Deposit at the top.">
+            Available to trade
+          </span>
+          <span className={s.num}>{acct ? usd(margin, 2) : '–'}</span>
+        </div>
+        <div className={s.obRow}>
           <span className={s.tip} data-tip="Your position value divided by your margin, after this order.">
             Leverage
           </span>
@@ -424,22 +422,12 @@ export function TradePanel({ market, demo, acct, reload }: { market: MarketDTO; 
                 : 'This market is full. New positions open when others close.'}
             </p>
           )}
-          {acct && margin <= 0 && !needFunds && !paused && !full ? (
-            <button className="btn block" onClick={() => setTransfer('deposit')}>
-              Deposit
-            </button>
-          ) : (
-            <button className="btn block" disabled={!!busy || sizeUsd <= 0 || margin <= 0 || paused || full} onClick={getPrice}>
-              {busy === 'quote' ? 'Asking market makers…' : paused ? 'Paused' : full ? 'Market full' : margin <= 0 ? 'Deposit first' : `Get price to go ${side}`}
-            </button>
-          )}
+          <button className="btn block" disabled={!!busy || sizeUsd <= 0 || paused || full} onClick={getPrice}>
+            {busy === 'quote' ? 'Asking market makers…' : paused ? 'Paused' : full ? 'Market full' : `Get price to go ${side}`}
+          </button>
         </>
       )}
       {msg && <p className={`msg ${msg.ok ? 'ok' : 'err'}`}>{msg.text}</p>}
-      {transfer && acct && (
-        <TransferCard market={market.name} acct={acct} pos={pos} start={transfer} onClose={() => setTransfer(null)}
-          onDone={(text) => (setMsg({ ok: true, text }), reload())} />
-      )}
 
       <div className={s.obFoot}>
         <span>Prices come from market-maker agents. You sign every step in your wallet.</span>

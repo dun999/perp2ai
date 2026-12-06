@@ -106,8 +106,9 @@ export async function accountSummary(who: Address) {
   const [markets, params, walletUsdc, allowance] = await Promise.all([
     pub().readContract({ ...contract, functionName: 'getMarkets' }),
     pub().readContract({ ...contract, functionName: 'params' }),
-    pub().readContract({ ...token, functionName: 'balanceOf', args: [who] }),
-    pub().readContract({ ...token, functionName: 'allowance', args: [who, d.perp] }),
+    // on Hedera these revert for a wallet that has never held the token: that wallet has 0
+    pub().readContract({ ...token, functionName: 'balanceOf', args: [who] }).catch(() => 0n),
+    pub().readContract({ ...token, functionName: 'allowance', args: [who, d.perp] }).catch(() => 0n),
   ]);
   const mmOfImBps = BigInt(params[2]);
   const rows = await Promise.all(markets.map(async m => {

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppNav } from '../AppNav';
 import { RevenueChart } from '../RevenueChart';
-import { TradePanel, WalletBox } from '../TradePanel';
+import { DepositButton, TradePanel, WalletBox } from '../TradePanel';
 import { useWallet } from '../Wallet';
 import { pct, usd, usdCompact } from '@/lib/fmt';
 import type { DetailPayload, MakerDTO, MarketDTO, MarketsPayload, PaymentsDTO, RevenueDTO } from '@/lib/types';
@@ -184,7 +184,10 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
 
   return (
     <div className={s.term}>
-      <AppNav current="trade" />
+      <AppNav
+        current="trade"
+        action={!demo && markets.length > 0 ? <DepositButton market={m?.name ?? markets[0].name} acct={acct} reload={reload} /> : undefined}
+      />
 
       <section className={s.marketBar} aria-label="Selected agent">
         <AgentPicker current={selected} rows={rows} onPick={select} />

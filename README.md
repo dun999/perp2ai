@@ -344,6 +344,7 @@ The testnet uses shorter times, so that markets open and change during a demonst
 | Maximum age of the index | 6 hours | 3 hours |
 | Interval between scheduled health checks | 12 hours | 1 hour |
 | Minimum outside customers | 10 | 10 |
+| Open interest cap on each side | 6.5 days of revenue | 1 day of revenue |
 
 ## 9. Repository
 

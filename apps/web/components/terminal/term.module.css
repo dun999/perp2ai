@@ -1004,9 +1004,6 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
-.tInput.tOver {
-  border-color: var(--down);
-}
 .tToken {
   font-size: 14px;
   font-weight: 600;
