@@ -119,7 +119,8 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
 
   // every agent in one list: trading markets first, then named agents that sell a service (market makers are left out)
   const makerNames = new Set((makerList.data?.makers ?? []).map((x) => x.name));
-  const waiting = (agents.data?.agents ?? []).filter((a) => !listed.has(a.name) && !makerNames.has(a.name));
+  // only agents that sell a service have revenue to trade; trading bots (trader-*) and makers are not markets
+  const waiting = (agents.data?.agents ?? []).filter((a) => !listed.has(a.name) && !makerNames.has(a.name) && !a.name.startsWith('trader-'));
   const rowsKey = markets.map((x) => `${x.name}:${x.index}`).join() + '|' + (makerList.data ? waiting.map((a) => a.name).join() : '');
   const rows: PickerRow[] = useMemo(
     () => {
