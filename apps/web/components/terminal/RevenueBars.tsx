@@ -5,8 +5,16 @@ import { usd, usdCompact } from '@/lib/fmt';
 import type { RevenueDTO } from '@/lib/types';
 import s from './term.module.css';
 
-/** Revenue per hour or per day. */
-export function RevenueBars({ rev }: { rev: RevenueDTO }) {
+/** Fewest slots shown, so a new agent's first bars keep a sensible width. */
+const MIN_SLOTS = { hour: 24, day: 7 } as const;
+
+/** Revenue per hour or per day, from the agent's first payment (empty time before it is not shown). */
+export function RevenueBars({ rev: raw }: { rev: RevenueDTO }) {
+  const rev = useMemo(() => {
+    const first = raw.series.findIndex((p) => p.payments > 0);
+    const keep = Math.max(MIN_SLOTS[raw.interval === 'day' ? 'day' : 'hour'], raw.series.length - Math.max(0, first));
+    return { ...raw, series: raw.series.slice(Math.max(0, raw.series.length - keep)) };
+  }, [raw]);
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
   const [hover, setHover] = useState<number | null>(null);

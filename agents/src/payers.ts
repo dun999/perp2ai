@@ -64,14 +64,17 @@ async function call(name: string, who: Payer, max: bigint) {
 // ten outside payers a listing needs within the first day
 const minPerDay = hedera ? Number(process.env.MIN_CALLS_PER_DAY ?? 30) : 0;
 
+/** Busier in the afternoon (UTC) than at night, averaging 1 over a day, so daily totals are unchanged. */
+const dayCurve = (t: number) => 1 + 0.6 * Math.cos((2 * Math.PI * ((t / 3600) % 24 - 15)) / 24);
+
 /** Calls for one tick, `share` of a day long; `days` since start drives each agent's trend. */
-function round(share: number, days: number) {
+function round(share: number, days: number, shape = 1) {
   const jobs: Promise<unknown>[] = [];
   const counts: string[] = [];
   for (const a of DEMO_AGENTS) {
     const drift = (a.rate[1] - a.rate[0]) / a.rate[0] / 14;
     const rate = Math.max(minPerDay, a.rate[1] * Number(process.env.DEMAND_SCALE ?? 1) * Math.max(0.2, 1 + drift * days) * Math.max(0.2, 1 + (rand() * 2 - 1) * a.noise));
-    const n = poisson(rate * share, rand);
+    const n = poisson(rate * share * shape, rand);
     if (n) counts.push(`${labelOf(a.name)} ${n}`);
     for (let k = 0; k < n; k++) {
       const who = customer(a.name);
@@ -126,7 +129,7 @@ if (hedera) {
       lastTopUp = Date.now();
       await topUp(exchange).catch((e) => c.log('top-up failed:', (e as Error).message.split('\n')[0]));
     }
-    const { jobs, counts } = round(1 / 1440, (Date.now() / 1000 - start) / 86_400);
+    const { jobs, counts } = round(1 / 1440, (Date.now() / 1000 - start) / 86_400, dayCurve(Date.now() / 1000));
     await Promise.all(jobs);
     if (counts.length) c.log(`paid calls: ${counts.join(', ')}`);
   });

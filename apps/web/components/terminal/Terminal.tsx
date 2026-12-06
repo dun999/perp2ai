@@ -224,7 +224,7 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
           <div className={s.panelHead}>
             {agentView ? (
               <>
-                <span className={s.title}>Revenue {interval === 'hour' ? 'per hour, last 2 days' : 'per day, last 14 days'}</span>
+                <span className={s.title}>Revenue per {interval}</span>
                 <div className={s.toggle} role="group" aria-label="Chart period">
                   <button aria-pressed={interval === 'hour'} onClick={() => setIntervalKind('hour')}>
                     Hourly
