@@ -1,6 +1,6 @@
 'use client';
 
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   createPublicClient,
   createWalletClient,
@@ -20,7 +20,11 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { ROLES, chainFor, localKey } from '@perp2ai/core';
 import type { PublicConfig } from '@/lib/types';
 
-type Eip1193 = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
+type Eip1193 = {
+  request(args: { method: string; params?: unknown[] }): Promise<unknown>;
+  on?(event: string, fn: (...a: unknown[]) => void): void;
+  removeListener?(event: string, fn: (...a: unknown[]) => void): void;
+};
 declare global {
   interface Window {
     ethereum?: Eip1193;
@@ -45,6 +49,24 @@ interface WalletState {
 
 const Ctx = createContext<WalletState | null>(null);
 
+/** Which wallet was connected, so a refresh reconnects without asking again. */
+const REMEMBER = 'perp2ai.wallet';
+const remember = (kind: 'local' | 'browser' | null) => {
+  try {
+    if (kind) localStorage.setItem(REMEMBER, kind);
+    else localStorage.removeItem(REMEMBER);
+  } catch {
+    /* storage blocked: connect again after a refresh */
+  }
+};
+const remembered = () => {
+  try {
+    return localStorage.getItem(REMEMBER);
+  } catch {
+    return null;
+  }
+};
+
 export function WalletProvider({ cfg, children }: { cfg: PublicConfig; children: React.ReactNode }) {
   const chain = useMemo(() => chainFor(cfg.chainId, cfg.rpcUrl), [cfg]);
   const pub = useMemo(() => createPublicClient({ chain, transport: http(cfg.rpcUrl) }) as PublicClient, [chain, cfg.rpcUrl]);
@@ -58,12 +80,23 @@ export function WalletProvider({ cfg, children }: { cfg: PublicConfig; children:
     setWallet(createWalletClient({ account, chain, transport: http(cfg.rpcUrl) }));
     setAddress(account.address);
     setKind('local');
+    remember('local');
   }, [chain, cfg.rpcUrl]);
 
-  const connectBrowser = useCallback(async () => {
+  const adoptAccount = useCallback(
+    (addr: Address) => {
+      setWallet(createWalletClient({ account: addr, chain, transport: custom(window.ethereum!) }));
+      setAddress(addr);
+      setKind('browser');
+    },
+    [chain],
+  );
+
+  /** The wallet must be on this app's chain before it signs a transaction. */
+  const ensureChain = useCallback(async () => {
     const eth = window.ethereum;
-    if (!eth) throw new Error('No browser wallet found');
-    const [addr] = (await eth.request({ method: 'eth_requestAccounts' })) as Address[];
+    if (!eth) return;
+    if (Number(await eth.request({ method: 'eth_chainId' })) === chain.id) return;
     try {
       await eth.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: numberToHex(chain.id) }] });
     } catch {
@@ -72,37 +105,75 @@ export function WalletProvider({ cfg, children }: { cfg: PublicConfig; children:
         params: [{ chainId: numberToHex(chain.id), chainName: chain.name, nativeCurrency: chain.nativeCurrency, rpcUrls: [cfg.rpcUrl], blockExplorerUrls: chain.blockExplorers ? [chain.blockExplorers.default.url] : undefined }],
       });
     }
-    setWallet(createWalletClient({ account: addr, chain, transport: custom(eth) }));
-    setAddress(addr);
-    setKind('browser');
   }, [chain, cfg.rpcUrl]);
+
+  const connectBrowser = useCallback(async () => {
+    const eth = window.ethereum;
+    if (!eth) throw new Error('No browser wallet found');
+    const [addr] = (await eth.request({ method: 'eth_requestAccounts' })) as Address[];
+    await ensureChain();
+    adoptAccount(addr);
+    remember('browser');
+  }, [ensureChain, adoptAccount]);
 
   const disconnect = useCallback(() => {
     setWallet(null);
     setAddress(null);
     setKind(null);
+    remember(null);
   }, []);
+
+  // after a refresh, reconnect the wallet used last time without a popup
+  useEffect(() => {
+    const last = remembered();
+    if (last === 'local' && cfg.local) connectLocal();
+    else if (last === 'browser' && window.ethereum) {
+      window.ethereum
+        .request({ method: 'eth_accounts' })
+        .then((a) => {
+          const [addr] = a as Address[];
+          if (addr) adoptAccount(addr);
+          else remember(null);
+        })
+        .catch(() => undefined);
+    }
+  }, [cfg.local, connectLocal, adoptAccount]);
+
+  // follow account changes made in the wallet itself
+  useEffect(() => {
+    const eth = window.ethereum;
+    if (kind !== 'browser' || !eth?.on) return;
+    const onAccounts = (a: unknown) => {
+      const [addr] = a as Address[];
+      if (addr) adoptAccount(addr);
+      else disconnect();
+    };
+    eth.on('accountsChanged', onAccounts);
+    return () => eth.removeListener?.('accountsChanged', onAccounts);
+  }, [kind, adoptAccount, disconnect]);
 
   const write = useCallback<WalletState['write']>(
     async (a) => {
       if (!wallet || !wallet.account) throw new Error('Connect a wallet first');
+      if (kind === 'browser') await ensureChain();
       const hash = await wallet.writeContract({ ...a, account: wallet.account, chain } as Parameters<WalletClient['writeContract']>[0]);
       const r = await pub.waitForTransactionReceipt({ hash });
       if (r.status !== 'success') throw new Error('Transaction reverted');
       return hash;
     },
-    [wallet, pub, chain],
+    [wallet, pub, chain, kind, ensureChain],
   );
 
   const send = useCallback<WalletState['send']>(
     async (tx) => {
       if (!wallet || !wallet.account) throw new Error('Connect a wallet first');
+      if (kind === 'browser') await ensureChain();
       const hash = await wallet.sendTransaction({ account: wallet.account, chain, to: tx.to, data: tx.data } as Parameters<WalletClient['sendTransaction']>[0]);
       const r = await pub.waitForTransactionReceipt({ hash });
       if (r.status !== 'success') throw new Error('Transaction reverted');
       return hash;
     },
-    [wallet, pub, chain],
+    [wallet, pub, chain, kind, ensureChain],
   );
 
   const signTypedData = useCallback<WalletState['signTypedData']>(
@@ -135,8 +206,8 @@ export function useWallet() {
 }
 
 const PLAIN: Record<string, string> = {
-  InsufficientMargin: 'Not enough margin for this size. Add margin or trade smaller.',
-  NegativeCollateral: 'Your margin in this market is below zero. Add margin first.',
+  InsufficientMargin: 'Not enough margin for this size. Deposit more or trade smaller.',
+  NegativeCollateral: 'Your account balance is below zero. Deposit first.',
   QuoteExpired: 'The price expired. Get a new price.',
   NonceUsed: 'That price was already used. Get a new price.',
   PriceOutOfBand: 'The price moved too far from revenue. Get a new price.',
