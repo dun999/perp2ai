@@ -48,9 +48,8 @@ const participants = [
     texts: [{ key: 'description', value: a.service }, { key: RECORDS.service, value: local ? `http://127.0.0.1:${a.port}/v1/run` : `${base}/x402/${labelOf(a.name)}/v1/run` }],
   })),
   ...DEMO_MAKERS.map((m, i) => ({ label: labelOf(m.name), key: roleKey(m.index, `MAKER_KEY_${i}`), payment: undefined,
-    texts: [{ key: 'description', value: 'Perp2AI market maker' }, { key: RECORDS.quote, value: local ? `http://127.0.0.1:${m.port}/quote` : `${base}/makers/${i}/quote` }] })),
-  ...ROLES.traders.map((index, i) => ({ label: `trader-${i}`, key: roleKey(index, `TRADER_KEY_${i}`), payment: undefined,
-    texts: [{ key: 'description', value: 'Perp2AI demo trader' }] })),
+    texts: [{ key: RECORDS.quote, value: local ? `http://127.0.0.1:${m.port}/quote` : `${base}/makers/${i}/quote` }] })),
+  ...ROLES.traders.map((index, i) => ({ label: `trader-${i}`, key: roleKey(index, `TRADER_KEY_${i}`), payment: undefined, texts: [] })),
 ];
 
 /** On Hedera, an identity this owner already minted for `name`, e.g. when an earlier run stopped before linking it. */

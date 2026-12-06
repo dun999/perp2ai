@@ -274,6 +274,10 @@ export async function listAgents() {
   const cfg = need(namesConfig(), 'the agent registrar');
   const [regs, markets] = await Promise.all([registeredAgents(cfg.client, cfg.registrar, cfg.startBlock), getMarkets()]);
   const listed = new Map(markets.demo ? [] : markets.markets.map((m) => [m.name, m]));
+  const ns = names();
+  // the x402 endpoint a customer pays; names without one (makers, trading bots) sell nothing
+  const services = await Promise.all(regs.map((r) => ns?.text(agentName(r.label, cfg.parent), RECORDS.service).catch(() => null) ?? null));
+  const service = new Map(regs.map((r, i) => [r.label, services[i] || null]));
   return {
     parent: cfg.parent,
     registrar: cfg.registrar,
@@ -281,7 +285,7 @@ export async function listAgents() {
     agents: regs.reverse().map((r) => {
       const name = agentName(r.label, cfg.parent);
       const m = listed.get(name);
-      return { name, owner: r.owner, paymentAddress: r.addr, relayed: getAddress(r.submitter) !== getAddress(r.owner), tx: r.tx, market: m ? { index: m.index, mark: m.mark } : null };
+      return { name, owner: r.owner, paymentAddress: r.addr, service: service.get(r.label) ?? null, relayed: getAddress(r.submitter) !== getAddress(r.owner), tx: r.tx, market: m ? { index: m.index, mark: m.mark } : null };
     }),
   };
 }

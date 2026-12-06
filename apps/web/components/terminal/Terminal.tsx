@@ -17,6 +17,7 @@ import s from './term.module.css';
 interface AgentRow {
   name: string;
   owner: string;
+  service: string | null;
   relayed: boolean;
 }
 
@@ -118,9 +119,8 @@ export function Terminal({ initial, initialDetail, initialName }: { initial: Mar
   const d = isMarket ? detail.data : null;
 
   // every agent in one list: trading markets first, then named agents that sell a service (market makers are left out)
-  const makerNames = new Set((makerList.data?.makers ?? []).map((x) => x.name));
-  // only agents that sell a service have revenue to trade; trading bots (trader-*) and makers are not markets
-  const waiting = (agents.data?.agents ?? []).filter((a) => !listed.has(a.name) && !makerNames.has(a.name) && !a.name.startsWith('trader-'));
+  // only agents that sell a service (an x402 endpoint on the name) have revenue to trade
+  const waiting = (agents.data?.agents ?? []).filter((a) => !listed.has(a.name) && !!a.service);
   const rowsKey = markets.map((x) => `${x.name}:${x.index}`).join() + '|' + (makerList.data ? waiting.map((a) => a.name).join() : '');
   const rows: PickerRow[] = useMemo(
     () => {

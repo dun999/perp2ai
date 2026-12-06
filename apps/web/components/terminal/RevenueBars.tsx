@@ -5,10 +5,10 @@ import { usd, usdCompact } from '@/lib/fmt';
 import type { RevenueDTO } from '@/lib/types';
 import s from './term.module.css';
 
-/** Fewest slots shown, so a new agent's first bars keep a sensible width. */
+/** Fewest points shown, so a new agent's first hours keep a sensible spacing. */
 const MIN_SLOTS = { hour: 24, day: 7 } as const;
 
-/** Revenue per hour or per day, from the agent's first payment (empty time before it is not shown). */
+/** Revenue per hour or per day as a line, from the agent's first payment (empty time before it is not shown). */
 export function RevenueBars({ rev: raw }: { rev: RevenueDTO }) {
   const rev = useMemo(() => {
     const first = raw.series.findIndex((p) => p.payments > 0);
@@ -36,12 +36,15 @@ export function RevenueBars({ rev: raw }: { rev: RevenueDTO }) {
     const vals = pts.map((p) => Number(p.revenue) / 1e6);
     const hi = Math.max(1, ...vals) * 1.08;
     const slot = (w - right) / pts.length;
-    const bw = Math.max(1, slot * (pts.length > 60 ? 0.8 : 0.7));
-    const Y = (v: number) => (1 - v / hi) * (h - bottom);
-    const bars = pts.map((p, i) => ({ x: i * slot + (slot - bw) / 2, y: Y(vals[i]), w: bw, h: h - bottom - Y(vals[i]) }));
+    const Y = (v: number) => 8 + (1 - v / hi) * (h - bottom - 8);
+    const X = (i: number) => (i + 0.5) * slot;
+    const xy = vals.map((v, i) => [X(i), Y(v)] as const);
+    const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join('');
+    const base = h - bottom;
+    const area = `${line}L${X(pts.length - 1).toFixed(1)},${base}L${X(0).toFixed(1)},${base}Z`;
     const ticks = [0.5, 1].map((f) => (hi / 1.08) * f);
     const labelEvery = Math.ceil(pts.length / Math.max(2, Math.floor((w - right) / 70)));
-    return { bars, Y, ticks, slot, right, bottom, labelEvery, h };
+    return { xy, line, area, base, Y, X, ticks, slot, right, bottom, labelEvery, h };
   }, [size, rev]);
 
   const fmtT = (t: number) => {
@@ -74,12 +77,23 @@ export function RevenueBars({ rev: raw }: { rev: RevenueDTO }) {
               </text>
             </g>
           ))}
-          {g.bars.map((b, i) => (
-            <rect key={i} className={hover === i ? s.on : undefined} x={b.x} y={b.y} width={b.w} height={Math.max(0, b.h)} />
-          ))}
+          <defs>
+            <linearGradient id="rev-fill" x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0" className={s.fillTop} />
+              <stop offset="1" className={s.fillEnd} />
+            </linearGradient>
+          </defs>
+          <path className={s.area} d={g.area} fill="url(#rev-fill)" />
+          <path className={s.revLine} d={g.line} />
+          {hover !== null && g.xy[hover] && (
+            <>
+              <line className={s.cross} x1={g.xy[hover][0]} x2={g.xy[hover][0]} y1={0} y2={g.base} />
+              <circle className={s.dot} cx={g.xy[hover][0]} cy={g.xy[hover][1]} r={4} />
+            </>
+          )}
           {rev.series.map((pt, i) =>
             i % g.labelEvery === 0 ? (
-              <text key={pt.t} x={i * g.slot} y={g.h - 4}>
+              <text key={pt.t} x={Math.min(Math.max(g.X(i), 36), size.w - g.right - 36)} y={g.h - 4} textAnchor="middle">
                 {fmtT(pt.t)}
               </text>
             ) : null,

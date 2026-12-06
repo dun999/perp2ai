@@ -445,11 +445,32 @@
 .bars svg {
   display: block;
 }
-.bars rect {
-  fill: var(--green);
+.bars .revLine {
+  fill: none;
+  stroke: var(--purple);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
 }
-.bars rect.on {
-  fill: var(--green-deep);
+.bars .fillTop {
+  stop-color: var(--purple);
+  stop-opacity: 0.18;
+}
+.bars .fillEnd {
+  stop-color: var(--purple);
+  stop-opacity: 0;
+}
+.bars .area {
+  stroke: none;
+}
+.bars line.cross {
+  stroke: var(--ink-3);
+  stroke-dasharray: 3 3;
+}
+.bars .dot {
+  fill: var(--purple);
+  stroke: var(--panel);
+  stroke-width: 2;
 }
 .bars text {
   font: 11px var(--mono);
