@@ -5,15 +5,16 @@
  * interest, revenue trend), each agent's public profit and loss, and a sample of the agent's work that
  * it buys over x402, then asks Qwen 4 Max for a target position per market with its reasons. Code,
  * not the model, enforces the limits: position and total size, leverage, a daily loss stop, a trade
- * step, a cooldown and a minimum confidence. Trades above APPROVAL_USD wait for a person
- * (TRADER_APPROVER) to sign an approval, which the web app posts to HCS. Every round goes to the HCS
+ * step, a cooldown and a minimum confidence. Trades above APPROVAL_USD wait for a person to sign an
+ * approval. That person is named on the trader's ENS name (record perp2ai.approver, else the name's
+ * owner when that is not the trader itself; TRADER_APPROVER is only a fallback). The approval, which the web app posts to HCS. Every round goes to the HCS
  * topic with the model's reasons, what the limits changed and the fills, so anyone can audit it.
  * A liquidation guardian runs between rounds: it adds margin, or cuts the largest position, before
  * the account can be liquidated.
  *
  * STRATEGY=momentum | fade: formula traders, kept as counterparties and as a baseline for the AI.
  */
-import { formatUnits, getAddress, recoverTypedDataAddress, type Address, type Hex } from 'viem';
+import { formatUnits, getAddress, isAddress, recoverTypedDataAddress, type Address, type Hex } from 'viem';
 import {
   RECORDS,
   ROLES,
@@ -148,7 +149,26 @@ const L = {
   probeEverySec: env('PROBE_EVERY_HOURS', 12) * 3600,
   margin: env('MARGIN_USD', 1000),
 };
-const approver = process.env.TRADER_APPROVER ? getAddress(process.env.TRADER_APPROVER) : undefined;
+const ensName = label.includes('.') ? label : `${label}.${c.agentNames?.parent ?? 'perp2ai.eth'}`;
+
+/**
+ * Who may approve this trader's large trades, read from its ENS name so whoever runs a trader names the
+ * person on the name itself: the perp2ai.approver record, else the name's owner (unless that is the
+ * trader's own wallet), else TRADER_APPROVER. Re-read every 5 minutes; a change needs no restart.
+ */
+let approver: Address | undefined;
+let approverAt = 0;
+async function refreshApprover() {
+  if (Date.now() - approverAt < 5 * 60_000) return;
+  approverAt = Date.now();
+  const person = (a?: string | null) => (a && isAddress(a) && getAddress(a) !== me ? getAddress(a) : undefined);
+  const next =
+    person(await c.names.text(ensName, 'perp2ai.approver').catch(() => null)) ??
+    person(await c.names.owner(ensName).catch(() => null)) ??
+    person(process.env.TRADER_APPROVER);
+  if (next !== approver) c.log(next ? `trades over $${L.approvalUsd} now need ${next} (from ${ensName})` : `no approver on ${ensName}: trades over $${L.approvalUsd} are held back`);
+  approver = next;
+}
 
 const lastTrade = new Map<string, number>();
 const lastProbe = new Map<string, { at: number; result: Probe }>();
@@ -170,6 +190,7 @@ interface Pending {
   deltaUsd: number;
   exp: number;
   why: string;
+  approver: Address;
 }
 const pending = new Map<string, Pending>();
 
@@ -250,6 +271,7 @@ Be selective: holding the current position is a valid choice. Confidence is your
 Reasoning: one or two plain sentences per market citing the numbers that drove the decision. No hype.`;
 
 async function aiRound() {
+  await refreshApprover();
   const markets = await readMarkets();
   const acct0 = await ensureCollateral(usdc(L.margin));
   if (!markets.length) return;
@@ -408,13 +430,14 @@ async function aiRound() {
       continue;
     }
     if (Math.abs(delta) >= L.approvalUsd) {
+      await refreshApprover();
       if (!approver) {
         decisions.push({ ...base, fin: Math.round(p.cur), s: 'limit', lim: [...p.limits, `over $${L.approvalUsd} needs a person and none is set`].join('; ') });
         continue;
       }
       const id = `${n}-${now.toString(36)}-${p.m.name.split('.')[0]}`;
       const exp = now + L.approvalTtlSec;
-      pending.set(id, { id, market: { id: p.m.id, name: p.m.name }, deltaUsd: Math.round(delta * 100) / 100, exp, why });
+      pending.set(id, { id, market: { id: p.m.id, name: p.m.name }, deltaUsd: Math.round(delta * 100) / 100, exp, why, approver });
       decisions.push({ ...base, fin: Math.round(p.cur + delta), s: 'approval', ap: { id, exp, usd: Math.round(delta * 100) / 100 } });
       continue;
     }
@@ -498,7 +521,7 @@ async function restoreDay() {
  * trader checks the signature itself; the executed trade is published with the person's signature.
  */
 async function approvals() {
-  if (!approver || !pending.size) return;
+  if (!pending.size) return;
   const found: { id: string; signature: Hex }[] = [];
   for (const m of await readTopic(c.hcs.mirror, c.hcs.agentTopic, lastSeq).catch(() => [])) {
     lastSeq = m.sequence;
@@ -533,8 +556,8 @@ async function approvals() {
       message: approvalMessage({ trader: me, id: p.id, market: p.market.name, deltaUsd: p.deltaUsd, expires: p.exp }),
       signature: a.signature,
     }).catch(() => null);
-    if (!signer || getAddress(signer) !== approver) {
-      c.log(`ignored approval ${a.id}: not signed by ${approver}`);
+    if (!signer || getAddress(signer) !== p.approver) {
+      c.log(`ignored approval ${a.id}: not signed by ${p.approver}`);
       continue;
     }
     pending.delete(a.id);
@@ -551,7 +574,7 @@ async function approvals() {
         s: r.ok ? 'filled' : 'failed', why: p.why.slice(0, 200), ap: { id: p.id, exp: p.exp, usd: p.deltaUsd, sig: a.signature },
         ...(r.ok ? { tx: r.tx } : { lim: r.why.slice(0, 80) }),
       }],
-      approver,
+      approver: p.approver,
     });
   }
 }
@@ -589,7 +612,7 @@ async function guard() {
 
 const ai = strategy === 'ai' && (llmConfigured() || c.mode === 'local');
 if (strategy === 'ai' && !llmConfigured()) c.log('STRATEGY=ai needs OPENROUTER_API_KEY; trading the momentum formula instead');
-c.log(`trader ${n} (${ai ? `AI, ${LARGE_MODEL}` : strategy}) ${me}${ai && approver ? `, trades over $${L.approvalUsd} need ${approver}` : ''}`);
+c.log(`trader ${n} (${ai ? `AI, ${LARGE_MODEL}` : strategy}) ${me}${ai ? `, approver read from ${ensName}` : ''}`);
 
 if (ai && llmConfigured()) {
   await restoreDay();

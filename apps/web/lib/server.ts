@@ -19,6 +19,7 @@ import {
 } from '@perp2ai/core';
 import { loadDeployment, loadEnsDeployment } from '@perp2ai/core/deploy';
 import { demoDetail, demoMarkets } from './demo';
+import { ApiError } from './api';
 import type { AccountDTO, DetailPayload, MarketDTO, MarketsPayload, PublicConfig } from './types';
 
 export const CHAIN_ID = Number(process.env.NEXT_PUBLIC_CHAIN_ID ?? 31337);
@@ -93,14 +94,24 @@ function toDTO(m: RawMarket): MarketDTO {
   };
 }
 
+let lastLiveMarkets: MarketsPayload | null = null;
+
+// Only the terminal can start with an older snapshot. Agent API reads require a fresh result.
+export function getInitialMarkets(): Promise<MarketsPayload | null> {
+  return getMarkets().catch(() => lastLiveMarkets);
+}
+
 export async function getMarkets(): Promise<MarketsPayload> {
   const d = deployment();
-  if (!d) return demoMarkets(CHAIN_ID);
+  if (!d) {
+    if (IS_LOCAL) return demoMarkets(CHAIN_ID);
+    throw new ApiError(503, 'Market deployment unavailable');
+  }
   try {
     const [raw, block] = await Promise.all([readMarkets(d.perp), pub().getBlock()]);
     const markets = raw.filter((m) => m.listed).map(toDTO).sort((a, b) => Number(BigInt(b.index) - BigInt(a.index)));
     if (!markets.length && IS_LOCAL) return { ...demoMarkets(CHAIN_ID), demo: true };
-    return {
+    const snapshot = {
       demo: false,
       chainId: CHAIN_ID,
       now: Number(block.timestamp),
@@ -111,14 +122,20 @@ export async function getMarkets(): Promise<MarketsPayload> {
         openInterest: markets.reduce((s, m) => s + BigInt(m.oiNotional), 0n).toString(),
       },
     };
-  } catch {
-    return demoMarkets(CHAIN_ID);
+    if (!lastLiveMarkets || snapshot.now >= lastLiveMarkets.now) lastLiveMarkets = snapshot;
+    return snapshot;
+  } catch (error) {
+    console.warn('Market refresh failed', { chainId: CHAIN_ID, error: error instanceof Error ? error.name : 'UnknownError' });
+    throw new ApiError(503, 'Live market data temporarily unavailable');
   }
 }
 
 export async function getDetail(name: string): Promise<DetailPayload | null> {
   const d = deployment();
-  if (!d) return demoDetail(name, CHAIN_ID);
+  if (!d) {
+    if (IS_LOCAL) return demoDetail(name, CHAIN_ID);
+    throw new ApiError(503, 'Market deployment unavailable');
+  }
   try {
     const id = nodeOf(name);
     const p = pub();

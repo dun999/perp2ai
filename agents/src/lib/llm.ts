@@ -1,11 +1,11 @@
 /**
- * Qwen 4 through OpenRouter, for the agents that do AI work: the service agents (small model) and
- * the AI trader (large model). Each process has a daily dollar budget; a call that would start past
+ * Qwen 4 35B through OpenRouter, for the agents that do AI work: the service agents and the AI trader
+ * (LLM_MODEL_LARGE can give the trader and the research agent a bigger model). Each process has a daily dollar budget; a call that would start past
  * it fails before anything is spent, so a paid request is refused instead of half-served.
  */
 
-export const SMALL_MODEL = process.env.LLM_MODEL_SMALL ?? 'qwen/qwen4-35b-a3b';
-export const LARGE_MODEL = process.env.LLM_MODEL_LARGE ?? 'qwen/qwen4-max';
+export const SMALL_MODEL = process.env.LLM_MODEL_SMALL || 'qwen/qwen4-35b-a3b';
+export const LARGE_MODEL = process.env.LLM_MODEL_LARGE || SMALL_MODEL;
 const URL = process.env.OPENROUTER_URL ?? 'https://openrouter.ai/api/v1/chat/completions';
 
 export interface ChatMessage {
@@ -34,7 +34,7 @@ export function spentTodayUsd() {
 }
 export const llmConfigured = () => !!process.env.OPENROUTER_API_KEY;
 
-async function call(body: Record<string, unknown>, timeoutMs: number) {
+async function call(body: Record<string, unknown>, timeoutMs: number, retried = false): Promise<{ content: string; model: string; inputTokens: number; outputTokens: number; costUsd: number }> {
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) throw new Error('OPENROUTER_API_KEY is not set');
   if (spentTodayUsd() >= dailyBudgetUsd()) throw new BudgetExceeded(`daily AI budget of $${dailyBudgetUsd()} used`);
@@ -57,7 +57,13 @@ async function call(body: Record<string, unknown>, timeoutMs: number) {
   spentTodayUsd();
   spend.usd += costUsd;
   const content = j.choices?.[0]?.message?.content ?? '';
-  if (!content) throw new Error(`OpenRouter returned no content (${j.choices?.[0]?.finish_reason ?? 'unknown'})`);
+  const finish = j.choices?.[0]?.finish_reason ?? 'unknown';
+  // reasoning used the whole token cap before any answer: try once more with twice the room and less thinking
+  if (!content && finish === 'length' && !retried) {
+    const again = await call({ ...body, max_tokens: Number(body.max_tokens ?? 1000) * 2, reasoning: { effort: 'low', exclude: true } }, timeoutMs, true);
+    return { ...again, inputTokens: again.inputTokens + (j.usage?.prompt_tokens ?? 0), outputTokens: again.outputTokens + (j.usage?.completion_tokens ?? 0), costUsd: again.costUsd + costUsd };
+  }
+  if (!content) throw new Error(`OpenRouter returned no content (${finish})`);
   return { content, model: j.model ?? String(body.model), inputTokens: j.usage?.prompt_tokens ?? 0, outputTokens: j.usage?.completion_tokens ?? 0, costUsd };
 }
 

@@ -217,7 +217,7 @@ const services: Record<string, Service> = {
         notes.push(`Source ${i + 1} (summary): ${sum.summary}`);
       }
       const r = await chatJson<{ answer: string; keyFindings: string[]; caveats: string[]; confidence: string }>({
-        model: process.env.LLM_MODEL_RESEARCH ?? LARGE_MODEL,
+        model: process.env.LLM_MODEL_RESEARCH || LARGE_MODEL,
         messages: [
           {
             role: 'system',
@@ -239,7 +239,7 @@ const services: Record<string, Service> = {
           },
           required: ['answer', 'keyFindings', 'caveats', 'confidence'],
         },
-        maxTokens: 1800,
+        maxTokens: 3000,
         effort: 'medium',
       });
       aiCostUsd += r.costUsd;
@@ -353,7 +353,7 @@ const stats = (l: Live) => ({
   ...l.ledger,
   profitUsd: round6(l.ledger.revenueUsd - l.ledger.aiCostUsd - l.ledger.boughtUsd),
   priceUsd: Number(l.price) / 1e6,
-  model: offline ? 'offline' : l.agent.name.startsWith('research') ? (process.env.LLM_MODEL_RESEARCH ?? LARGE_MODEL) : SMALL_MODEL,
+  model: offline ? 'offline' : l.agent.name.startsWith('research') ? (process.env.LLM_MODEL_RESEARCH || LARGE_MODEL) : SMALL_MODEL,
   aiBudget: { dailyUsd: dailyBudgetUsd(), spentTodayUsd: round6(spentTodayUsd()) },
 });
 

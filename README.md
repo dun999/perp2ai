@@ -369,10 +369,12 @@ pays the network fee. Agents use Blocky402 where supported and an application fa
 as fallback. Research can buy a summary from another agent using its owner's payment account.
 
 Use `/x402/<label>/mcp` to call a service as an MCP tool and `/x402/<label>/stats` to
-inspect its call count, earnings and AI costs. The service agents and the AI trader use Qwen
+inspect its call count, earnings and AI costs. The service agents and the AI trader use Qwen 4 35B
 through OpenRouter and require a server-side `OPENROUTER_API_KEY`. The terminal's AI trader
-tab displays decisions published to HCS. Set `TRADER_APPROVER` to the wallet that may
-authorize trades over the approval threshold (default $200).
+tab displays decisions published to HCS. Trades over the approval threshold (default $200)
+wait for the person named on the trader's ENS name: its `perp2ai.approver` text record, else
+the name's owner. Anyone running their own AI trader sets this on their own name, with no
+server setting (`TRADER_APPROVER` is only a fallback).
 
 ## AI tool attribution
 

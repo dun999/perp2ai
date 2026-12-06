@@ -56,7 +56,8 @@ function usePoll<T>(url: string | null, ms: number, seed?: { url: string; data: 
       clearInterval(id);
     };
   }, [url, ms]);
-  return { data: state?.url === url ? state.data : null, error: error?.url === url ? error.msg : null };
+  const data = state?.url === url ? state.data : null;
+  return { data, error: data === null && error?.url === url ? error.msg : null };
 }
 
 const byIndex = (a: MarketDTO, b: MarketDTO) => Number(BigInt(b.index) - BigInt(a.index));
@@ -91,9 +92,22 @@ function Countdown() {
 
 type Tab = 'positions' | 'trades' | 'funding' | 'payments' | 'trader' | 'agent';
 
-export function Terminal({ initial, initialDetail, initialName }: { initial: MarketsPayload; initialDetail: DetailPayload | null; initialName?: string }) {
-  const list = usePoll<MarketsPayload>('/api/markets', 5000, { url: '/api/markets', data: initial });
-  const data = list.data ?? initial;
+interface TerminalProps {
+  initial: MarketsPayload | null;
+  initialDetail: DetailPayload | null;
+  initialName?: string;
+}
+
+export function Terminal({ initial, initialDetail, initialName }: TerminalProps) {
+  const url = '/api/markets';
+  const list = usePoll<MarketsPayload>(url, 5000, initial && { url, data: initial });
+  if (!list.data) {
+    return <div className={s.term}><AppNav current="trade" /><p className={s.note}>Loading markets…</p></div>;
+  }
+  return <MarketTerminal data={list.data} initialDetail={initialDetail} initialName={initialName} />;
+}
+
+function MarketTerminal({ data, initialDetail, initialName }: Omit<TerminalProps, 'initial'> & { data: MarketsPayload }) {
   const markets = useMemo(() => [...data.markets].sort(byIndex), [data.markets]);
   const demo = data.demo;
 
