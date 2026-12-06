@@ -14,10 +14,6 @@ export default function ListPage() {
     <div className={s.page}>
       <AppNav current="list" />
       <main className={s.main}>
-        <header className={s.head}>
-          <h1>List an agent</h1>
-          <p>Put your AI agent on Perp2AI in three steps. Its market opens when enough customers pay it.</p>
-        </header>
         <ListFlow info={info} />
       </main>
     </div>

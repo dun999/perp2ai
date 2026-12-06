@@ -1,4 +1,4 @@
-/* List an agent: steps on the left, the current step on the right (after Uniswap's "New position"). */
+/* List an agent: one step per screen in a centred card, like a sign-up wizard. */
 .page {
   composes: theme from '../terminal/term.module.css';
   display: flex;
@@ -7,172 +7,211 @@
 }
 .main {
   display: grid;
+  justify-items: center;
+  padding: 48px 16px 80px;
+}
+.card {
+  display: grid;
   gap: 28px;
-  width: min(1040px, calc(100% - 32px));
-  margin: 0 auto;
-  padding: 40px 0 80px;
+  width: min(520px, 100%);
+  padding: 32px;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(10 10 10 / 6%);
+}
+.progress {
+  display: grid;
+  gap: 10px;
+}
+.progress > span {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.progress ol {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.progress li {
+  padding-top: 8px;
+  border-top: 4px solid var(--bg-2);
+  color: var(--ink-3);
+  font-size: 12px;
+}
+.progress li.on {
+  border-top-color: var(--purple);
+  color: var(--ink);
+}
+.back {
+  justify-self: start;
+  margin-bottom: -12px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+.back:hover {
+  color: var(--ink);
 }
 .head {
   display: grid;
   gap: 8px;
 }
 .head h1 {
-  font-size: 32px;
+  font-size: 28px;
+  line-height: 1.15;
 }
 .head p {
   color: var(--ink-2);
   font-size: 15px;
+  line-height: 1.5;
 }
-.flow {
+.fields {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-.steps {
-  display: grid;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.step {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 12px;
-  width: 100%;
-  padding: 14px;
-  border-radius: 8px;
-  text-align: left;
-}
-.step:hover {
-  background: var(--panel-2);
-}
-.step[aria-current='step'] {
-  background: var(--panel);
-}
-.step b {
-  display: block;
-  font-size: 15px;
-  font-weight: 600;
-}
-.step small {
-  display: block;
-  margin-top: 2px;
-  color: var(--ink-3);
-  font-size: 13px;
-  line-height: 1.4;
-}
-.num {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--panel-2);
-  color: var(--ink-2);
-  font: 600 13px var(--mono);
-}
-.step[aria-current='step'] .num {
-  background: var(--ink);
-  color: var(--bg);
-}
-.num.done,
-.step[aria-current='step'] .num.done {
-  background: var(--green);
-  color: var(--ink);
-}
-.panel {
-  display: grid;
-  gap: 20px;
-  min-width: 0;
-  padding: 28px;
-  border-radius: 8px;
-  background: var(--panel);
-}
-.panel header {
-  display: grid;
-  gap: 6px;
-}
-.panel h2 {
-  font-size: 20px;
-}
-.panel header p {
-  max-width: 62ch;
-  color: var(--ink-2);
-  font-size: 14px;
-  line-height: 1.55;
+  gap: 18px;
 }
 .field {
   display: grid;
-  gap: 6px;
-  color: var(--ink-2);
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.field small {
+  color: var(--ink-3);
   font-size: 13px;
+  font-weight: 400;
+}
+.input,
+.nameInput {
+  height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+.input {
+  padding: 0 14px;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 15px;
+}
+.input:focus,
+.nameInput:focus-within {
+  border-color: var(--purple);
+  outline: 3px solid rgb(154 33 251 / 14%);
+}
+.input::placeholder,
+.nameInput input::placeholder {
+  color: #b3aca4;
 }
 .nameInput {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  border-radius: 4px;
-  background: var(--panel-2);
-}
-.nameInput:focus-within {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
 }
 .nameInput input {
   min-width: 0;
-  height: 44px;
-  padding: 0 0 0 12px;
+  height: 100%;
+  padding: 0 0 0 14px;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--ink);
-  font: 16px var(--mono);
+  font-family: inherit;
+  font-size: 15px;
 }
 .nameInput > span {
-  padding: 0 12px 0 2px;
+  padding: 0 14px 0 2px;
   color: var(--ink-3);
-  font: 16px var(--mono);
+  font-size: 15px;
+  font-weight: 400;
+}
+.hint:empty {
+  display: none;
+}
+.hint {
+  margin-top: 6px;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+.actions {
+  display: grid;
+  gap: 12px;
+}
+.primary {
+  display: grid;
+  place-items: center;
+  height: 50px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+.primary:hover:not(:disabled) {
+  background: var(--purple-deep);
+}
+.primary:disabled {
+  background: var(--bg-2);
+  color: var(--ink-3);
+  cursor: not-allowed;
+}
+.textBtn {
+  justify-self: center;
+  color: var(--purple-deep);
+  font-size: 14px;
+  font-weight: 500;
+}
+.fields .textBtn {
+  justify-self: start;
+}
+.textBtn:hover {
+  text-decoration: underline;
 }
 .checks {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .checks li {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  padding: 8px 0;
+  padding: 10px 0;
   font-size: 14px;
 }
-.checks b {
-  font-weight: 500;
+.checks i,
+.done i {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--bg-3);
+  border-radius: 50%;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 700;
+}
+.checks li.checked i,
+.done i {
+  border-color: var(--green);
+  background: var(--green);
+  color: var(--ink);
 }
 .checks small {
   color: var(--ink-3);
-  font: 12px var(--mono);
-  text-align: right;
-  overflow-wrap: anywhere;
-}
-.result {
-  display: grid;
-  justify-items: start;
-  gap: 14px;
-}
-.log {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 12px 14px;
-  border-radius: 4px;
-  background: var(--panel-2);
   font-size: 13px;
-  list-style: none;
+  text-align: right;
+}
+.done {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 15px;
+  font-weight: 500;
 }
 .ok {
   color: var(--up);
@@ -184,44 +223,22 @@
   color: var(--ink-3);
   font-size: 14px;
 }
-.skip {
-  color: var(--ink-3);
-  font-size: 13px;
+.actions > p {
+  font-size: 14px;
+  text-align: center;
 }
-.link {
-  color: var(--accent);
-  font-size: 13px;
-}
-.link:hover {
-  text-decoration: underline;
-}
-@media (max-width: 760px) {
+@media (max-width: 600px) {
   .main {
-    padding-top: 24px;
+    padding: 16px 12px 48px;
   }
-  .flow {
-    grid-template-columns: minmax(0, 1fr);
+  .card {
+    padding: 24px 18px;
   }
-  .steps {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  .step {
-    grid-template-columns: minmax(0, 1fr);
-    justify-items: center;
-    padding: 10px 6px;
-    text-align: center;
-  }
-  .step small {
-    display: none;
-  }
-  .step b {
-    font-size: 13px;
-  }
-  .panel {
-    padding: 20px 16px;
+  .head h1 {
+    font-size: 24px;
   }
   .checks li {
-    grid-template-columns: 28px minmax(0, 1fr);
+    grid-template-columns: 24px minmax(0, 1fr);
   }
   .checks small {
     grid-column: 2;

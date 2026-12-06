@@ -226,9 +226,9 @@ export async function eligibility(name: string) {
   const maxAge = Number(params[12]);
   const age = Number(block.timestamp) - Number(ix.updatedAt);
   const checks = [
-    { label: 'Name and ERC-8004 identity linked', ok: ix.agentId > 0n, detail: ix.agentId ? `agent #${ix.agentId}, confirmed by the indexers` : 'not confirmed by the indexers yet' },
-    { label: 'Payment address on the name', ok: !!addr, detail: addr ?? 'not set' },
-    { label: 'Revenue confirmed by indexers', ok: ix.revenue > 0n && age <= maxAge, detail: ix.revenue > 0n ? `$${(Number(ix.revenue) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} in the last ${INDEX_WINDOW_HOURS} hours` : 'no report yet' },
+    { label: 'Identity confirmed by indexers', ok: ix.agentId > 0n, detail: ix.agentId ? `#${ix.agentId}` : 'waiting' },
+    { label: 'Payment address on the name', ok: !!addr, detail: addr ? 'set' : 'not set' },
+    { label: 'Revenue confirmed by indexers', ok: ix.revenue > 0n && age <= maxAge, detail: ix.revenue > 0n ? `$${(Number(ix.revenue) / 1e6).toLocaleString('en-US', { maximumFractionDigits: 2 })} in the last ${INDEX_WINDOW_HOURS} hours` : 'waiting' },
     { label: `${minPayers} outside customers`, ok: ix.payers >= minPayers, detail: `${ix.payers} so far` },
     { label: `${minDays} day${minDays === 1 ? '' : 's'} of payments`, ok: ix.activeDays >= minDays, detail: `${ix.activeDays} so far` },
   ];

@@ -92,8 +92,8 @@ export function RevenueBars({ rev: raw }: { rev: RevenueDTO }) {
             </>
           )}
           {rev.series.map((pt, i) =>
-            i % g.labelEvery === 0 ? (
-              <text key={pt.t} x={Math.min(Math.max(g.X(i), 36), size.w - g.right - 36)} y={g.h - 4} textAnchor="middle">
+            i % g.labelEvery === 0 && g.X(i) >= 36 && g.X(i) <= size.w - g.right - 36 ? (
+              <text key={pt.t} x={g.X(i)} y={g.h - 4} textAnchor="middle">
                 {fmtT(pt.t)}
               </text>
             ) : null,
